@@ -130,6 +130,17 @@ then add the server `127.0.0.1:4321` (scheme `ws`) in the app. Behind an
 scheme `wss`, the gateway's host, and a gateway token in the Token field — the app
 sends it as `?tkn=`.
 
+## Install on a phone from the command line
+
+```bash
+scripts/install-device.sh          # TEAM=… DEVICE=… to override
+```
+
+Builds Release, signs it with the Personal Team Xcode is signed in to and
+installs it with `devicectl` (over Wi-Fi once the phone is paired). Rerun it
+weekly to re-sign a free team's build. A free team allows 3 installed apps
+on the phone.
+
 ## Install on a phone with SideStore
 
 SideStore re-signs whatever it installs with your own Apple ID, so it takes an
