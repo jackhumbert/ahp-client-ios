@@ -5,8 +5,8 @@
 #
 # It builds for the named device, not generic iOS: a free team only registers a
 # device (and so can only make a profile) when building for that device.
-# Re-running while the old profile is still valid reuses it, so the expiry
-# printed at the end does not move until that profile has run out.
+# Each run deletes the app's cached profiles first, so every install gets a
+# fresh 7-day profile.
 #
 #   TEAM    team ID (default GP5PTJVBS7)
 #   DEVICE  name or UDID from `xcrun devicectl list devices` (default Nathan)
@@ -15,6 +15,15 @@ cd "$(dirname "$0")/.."
 
 TEAM="${TEAM:-GP5PTJVBS7}"
 DEVICE="${DEVICE:-Nathan}"
+
+# Drop this app's cached profiles so Xcode fetches fresh ones: otherwise it
+# reuses a still-valid profile and the 7-day expiry never moves.
+PROFILES="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+for f in "$PROFILES"/*.mobileprovision; do
+    [ -f "$f" ] || continue
+    id=$(security cms -D -i "$f" 2>/dev/null | plutil -extract Entitlements.application-identifier raw -o - - 2>/dev/null || true)
+    case "$id" in "$TEAM.com.jhumbert.agent-host-client"*) rm -f "$f" ;; esac
+done
 
 xcodebuild -project AHPApp.xcodeproj -scheme AHPApp -configuration Release \
     -destination "platform=iOS,name=$DEVICE" -derivedDataPath build/device \
