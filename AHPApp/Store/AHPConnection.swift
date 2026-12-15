@@ -331,6 +331,33 @@ actor AHPConnection {
         )
     }
 
+    // MARK: - Session sharing (ahp-py extension, see SessionSharing.swift)
+
+    /// Whether and with whom `session` is shared, as far as this connection
+    /// may know.
+    func sessionSharing(session: String) async throws -> SessionSharing {
+        do {
+            let result: SessionGrantsResult = try await sendRequest(
+                method: SessionSharingMethod.grants,
+                params: SessionGrantsParams(channel: session)
+            )
+            return .owner(result.grants)
+        } catch ConnectionError.requestFailed(let code, _) where code == JsonRpcErrorCodes.methodNotFound {
+            return .unsupported
+        } catch ConnectionError.requestFailed(let code, _) where code == AhpErrorCodes.sessionNotFound {
+            // Owner-only: a session we can see but that is not ours.
+            return .sharedWithYou
+        }
+    }
+
+    /// Grant `grantee` `level` on `session`, or revoke with `nil`. Owner only.
+    func shareSession(session: String, grantee: SessionGrantee, level: SessionShareLevel?) async throws {
+        let _: ShareSessionResult = try await sendRequest(
+            method: SessionSharingMethod.share,
+            params: ShareSessionParams(channel: session, grantee: grantee, level: level)
+        )
+    }
+
     /// The entries of a directory on the host's filesystem. A root-channel
     /// command; behind a gateway the URI must name the machine
     /// (`file://<node>/path`), which is how the gateway knows where to send it.

@@ -16,6 +16,7 @@ struct ChatView: View {
     /// URI of an interactive terminal to navigate to.
     @State private var activeTerminalURI: String?
     @State private var browsingFiles = false
+    @State private var sharing = false
     /// A file a link in a reply points at, open in a sheet.
     @State private var openedFile: FileLink?
     /// Currently presented input request in the modal sheet.
@@ -319,6 +320,18 @@ struct ChatView: View {
                         }
                     }
                     .disabled(store.connectionState != .connected)
+                    switch sharingState {
+                    case .owner(let grants)?:
+                        Button(grants.isEmpty ? "Share…" : "Shared with \(grants.count)…",
+                               systemImage: grants.isEmpty ? "person.badge.plus" : "person.2") {
+                            sharing = true
+                        }
+                        .disabled(store.connectionState != .connected)
+                    case .sharedWithYou?:
+                        Label("Shared with you", systemImage: "person.2")
+                    default:
+                        EmptyView()
+                    }
                     Button("Reconnect", systemImage: "arrow.trianglehead.2.clockwise") {
                         Task { await store.reconnect() }
                     }
@@ -344,6 +357,19 @@ struct ChatView: View {
         .environment(\.quoteReply) { selection in
             inputText = QuoteReply.draft(inputText, quoting: selection)
             inputFocused = true
+        }
+        .sheet(isPresented: $sharing) {
+            if let uri = store.selectedSessionURI {
+                ShareSessionView(sessionURI: uri)
+                    .environment(store)
+            }
+        }
+        // Whether this session is ours to share, or shared with us (asked
+        // once per session and connection; hosts without sharing say no).
+        .task(id: SharingProbe(session: store.selectedSessionURI, connected: store.connectionState == .connected)) {
+            if let uri = store.selectedSessionURI, store.sessionSharing[uri] == nil {
+                await store.refreshSharing(for: uri)
+            }
         }
         .sheet(isPresented: $browsingFiles) {
             if let folder = store.currentWorkingDirectory {
@@ -378,6 +404,10 @@ struct ChatView: View {
         }
     }
 
+    private var sharingState: SessionSharing? {
+        store.selectedSessionURI.flatMap { store.sessionSharing[$0] }
+    }
+
     private var chatTitle: String {
         store.currentSession?.title.isEmpty == false ? store.currentSession!.title : "New Chat"
     }
@@ -387,6 +417,11 @@ struct ChatView: View {
         guard let id = presentedInputRequestId else { return nil }
         return store.currentInputRequests.first(where: { $0.id == id })
     }
+}
+
+private struct SharingProbe: Equatable {
+    var session: String?
+    var connected: Bool
 }
 
 /// Wrapper to make `ChatInputRequest` `Identifiable` for `.sheet(item:)`.

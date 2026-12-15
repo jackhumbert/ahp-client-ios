@@ -1658,3 +1658,87 @@ private func makeTurnStartedAction(text: String) -> StateAction {
         message: Message(text: text, origin: MessageOrigin(kind: .user))
     ))
 }
+
+/// The ahp-py `sessionSharing` extension, on the wire: one `sessionGrants`
+/// call tells owner, shared-with-you and unsupported apart, and a revoke
+/// sends `level: null`, which the host requires.
+@Suite(.serialized)
+@MainActor
+struct SessionSharingWireTests {
+    private func errorResponse(id: Int, code: Int) -> Data {
+        Data(#"{"jsonrpc":"2.0","id":\#(id),"error":{"code":\#(code),"message":"x"}}"#.utf8)
+    }
+
+    private func json(_ message: TestWebSocketTransport.SentMessage) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: message.data) as? [String: Any])
+    }
+
+    @Test func grantsMeanOwnerAndErrorsMeanTheOtherTwo() async throws {
+        let transport = TestWebSocketTransport()
+        let connection = AHPConnection(clientId: "test-client") { _, _ in transport }
+        try await connectConnection(connection, over: transport)
+
+        let owner = Task { try await connection.sessionSharing(session: "claude:/s1") }
+        let ask = await transport.nextSentMessage()
+        #expect(ask.method == "ahp-py/sessionGrants")
+        #expect(try json(ask)["params"] as? [String: String] == ["channel": "claude:/s1"])
+        await transport.enqueueIncoming(Data(#"""
+        {"jsonrpc":"2.0","id":\#(try requireRequestID(ask)),"result":{"grants":[
+          {"grantee":{"kind":"principal","id":"bob"},"level":"view"},
+          {"grantee":{"kind":"group","id":"eng"},"level":"drive"}]}}
+        """#.utf8))
+        #expect(try await owner.value == .owner([
+            SessionGrant(grantee: SessionGrantee(kind: .principal, id: "bob"), level: .view),
+            SessionGrant(grantee: SessionGrantee(kind: .group, id: "eng"), level: .drive),
+        ]))
+
+        let shared = Task { try await connection.sessionSharing(session: "claude:/s1") }
+        let ask2 = await transport.nextSentMessage()
+        await transport.enqueueIncoming(errorResponse(id: try requireRequestID(ask2), code: -32001))
+        #expect(try await shared.value == .sharedWithYou)
+
+        let unsupported = Task { try await connection.sessionSharing(session: "claude:/s1") }
+        let ask3 = await transport.nextSentMessage()
+        await transport.enqueueIncoming(errorResponse(id: try requireRequestID(ask3), code: -32601))
+        #expect(try await unsupported.value == .unsupported)
+
+        await connection.disconnect()
+    }
+
+    @Test func revokeSendsANullLevel() async throws {
+        let transport = TestWebSocketTransport()
+        let connection = AHPConnection(clientId: "test-client") { _, _ in transport }
+        try await connectConnection(connection, over: transport)
+
+        let revoke = Task {
+            try await connection.shareSession(
+                session: "claude:/s1",
+                grantee: SessionGrantee(kind: .principal, id: "bob"),
+                level: nil
+            )
+        }
+        let sent = await transport.nextSentMessage()
+        #expect(sent.method == "ahp-py/shareSession")
+        let params = try #require(try json(sent)["params"] as? [String: Any])
+        #expect(params["channel"] as? String == "claude:/s1")
+        #expect(params["grantee"] as? [String: String] == ["kind": "principal", "id": "bob"])
+        #expect(params.keys.contains("level"))
+        #expect(params["level"] is NSNull)
+        try await transport.enqueueSuccessResponse(id: try requireRequestID(sent), result: TestEmptyResult())
+        try await revoke.value
+
+        let grant = Task {
+            try await connection.shareSession(
+                session: "claude:/s1",
+                grantee: SessionGrantee(kind: .group, id: "eng"),
+                level: .drive
+            )
+        }
+        let sent2 = await transport.nextSentMessage()
+        #expect(try json(sent2)["params"].flatMap { $0 as? [String: Any] }?["level"] as? String == "drive")
+        try await transport.enqueueSuccessResponse(id: try requireRequestID(sent2), result: TestEmptyResult())
+        try await grant.value
+
+        await connection.disconnect()
+    }
+}

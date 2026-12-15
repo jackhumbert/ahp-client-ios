@@ -34,6 +34,15 @@ As inherited from upstream, plus the session settings:
   the card shows a row per machine with the agents it runs, sessions say where
   they run ("Claude · Studio"), the folder browser names machines, and a new
   chat picks its folder first, then offers only that machine's agents
+- Share a session behind an ahp-gateway that knows who each person is
+  (ahp-py's `sessionSharing` extension; a stock host never offers it). On a
+  session you started, the chat's **⋯** menu has **Share…**, which lists who
+  can see it and lets you add a person or a group with **View** (read only)
+  or **Drive** (also send, steer, answer and approve), change their access,
+  or swipe to stop sharing. Settings, sharing and deleting stay yours. A
+  session someone else shared with you says **Shared with you** in the same
+  menu. The app asks `ahp-py/sessionGrants` once per session to tell these
+  apart, because the package does not keep the host's capability flags
 - Browse sessions, and start new ones with an agent, model and working
   directory — picked from pinned or recent folders, by browsing the host's folders
   (push navigation, a filter, swipe to choose or pin; through a gateway too,

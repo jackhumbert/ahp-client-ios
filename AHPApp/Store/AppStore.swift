@@ -103,6 +103,10 @@ final class AppStore {
     /// result references a terminal resource.
     var terminals: [String: TerminalState] = [:]
 
+    /// What this connection may do with sharing, per session URI (the
+    /// ahp-py extension; see `SessionSharing.swift`). Absent until asked.
+    var sessionSharing: [String: SessionSharing] = [:]
+
     /// Terminal URIs we have in-flight subscriptions for, to avoid duplicate subscribes.
     private var subscribingTerminals: Set<String> = []
 
@@ -1219,6 +1223,7 @@ final class AppStore {
         sessionsRequiringAuth.removeAll()
         authRequiredResources.removeAll()
         authenticatingSessions.removeAll()
+        sessionSharing.removeAll()
         selectedSessionURI = nil
         rootState = RootState(agents: [])
         setReconnectInFlight(false)
@@ -2253,3 +2258,32 @@ struct HostFile {
         contentType == "text/markdown" || ["md", "markdown"].contains(FolderURI.name(uri).split(separator: ".").last?.lowercased() ?? "")
     }
 }
+
+// MARK: - Session sharing
+
+extension AppStore {
+    /// Ask the host whether `uri` is ours and with whom it is shared. A
+    /// failure other than the two the extension defines leaves what we knew.
+    func refreshSharing(for uri: String) async {
+        guard connectionState == .connected else { return }
+        do {
+            sessionSharing[uri] = try await connection.sessionSharing(session: uri)
+        } catch {
+            print("[AHP] sessionGrants failed for \(uri): \(error)")
+        }
+    }
+
+    /// Share `uri` with `grantee` at `level`, or stop sharing with `nil`, then
+    /// re-read the grants. Returns the error to show, if any.
+    @discardableResult
+    func share(_ uri: String, with grantee: SessionGrantee, level: SessionShareLevel?) async -> String? {
+        do {
+            try await connection.shareSession(session: uri, grantee: grantee, level: level)
+            await refreshSharing(for: uri)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+}
+
