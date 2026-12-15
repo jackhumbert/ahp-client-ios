@@ -9,14 +9,14 @@ Two things are pinned, and they must move together:
 
 | What | Pinned to | Where |
 |---|---|---|
-| Upstream's app source, ported up to | `main` @ commit `1ef0642965efaa7ef98caff287bca923fbc80ec6` (spec `1.1.0`, not yet tagged) | this repository's history |
-| The Swift package the app links (`AgentHostProtocol`, `AgentHostProtocolClient`) | `revision 1ef0642965efaa7ef98caff287bca923fbc80ec6` | `AHPApp.xcodeproj/project.pbxproj`, `Package.resolved` |
+| Upstream's app source, ported up to | `main` @ commit `47e5e83367002182b13cbd5acb6587790edda77a` (spec `1.2.0`, not yet tagged) | this repository's history |
+| The Swift package the app links (`AgentHostProtocol`, `AgentHostProtocolClient`) | `revision 47e5e83367002182b13cbd5acb6587790edda77a` | `AHPApp.xcodeproj/project.pbxproj`, `Package.resolved` |
 
-`1ef06429` is the same upstream commit the Python family pins
+`47e5e833` is the same upstream commit the Python family pins
 (`ahp-py/packages/ahp-protocol/UPSTREAM.md`), so this app, the Python host and the
 Python client all speak the same protocol version. Both pin a commit on `main`
-rather than a tag because the hosts already keep 1.1.0 state (below); move both
-to `v1.1.0` once upstream tags it.
+rather than a tag because upstream's clients built from `main` offer 1.2.0,
+which is not tagged yet; move both to `v1.2.0` once upstream tags it.
 
 ## How the fork was cut
 
@@ -69,3 +69,16 @@ of a tag, as it has now.
   keeps steering nowhere else. Upstream's app diff is a doc comment. Nothing
   else broke the build; chat config, TCP connections, `ModelInfo.vendor` and
   channel flow control are decoded but not used.
+- **`main` @ `1ef06429` → `main` @ `47e5e833` (spec 1.2.0, untagged).**
+  Followed the Python family through `5c4fd945`, `22202f65` and `18ff150a`.
+  Upstream's app diff is two changes, both ported: `.actionDecodingFailed`
+  (an action this package can't decode) advances `serverSeq` and clears the
+  outbox up to it, and `Turn` is now a union, `.materialized` or `.deferred`,
+  read through `Turn.responseParts` (`Store/Turn+ResponseParts.swift`; a
+  deferred turn has none, and ahp-host never defers one). Two package changes
+  broke the app without breaking the build. Snapshots are now decoded by their
+  resource's URI scheme, and a session named `<provider>:/<uuid>` — every real
+  host's — comes back `.unknown`; the app now decodes it as what it subscribed
+  to (`Store/SnapshotKind.swift`, `docs/deferred-upstream.md` §4). And the
+  typed `ping()` requires a `null` result, so an answer of `{}` counts as alive
+  by its decoding error.

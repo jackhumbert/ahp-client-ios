@@ -69,3 +69,31 @@ at `v1.0.0`** (`5f16d81b`), which adds `CanvasState` to the same `try?` chain.
 
 **Suggested fix upstream:** pick the arm from `Snapshot.resource` (or keep the
 closest arm's error) instead of reporting the last fallback.
+
+**Fixed upstream** by `d85281d6` (#590), which picks the arm from the
+resource's URI scheme — and that fix is §4.
+
+## 4. `SnapshotState` drops every session whose URI is not `ahp-session:`
+
+**Measured** at `main` @ `47e5e833`, 2026-12-14, by decoding a session snapshot
+whose resource is `claude:/s1` (`AHPAppTests/SnapshotKindTests.swift`).
+`SnapshotState.decode(resource:from:)` (`Generated/State.generated.swift`,
+since `d85281d6`) switches on the scheme: `ahp-session` decodes a
+`SessionState`, and any scheme it does not list is kept as `.unknown(AnyCodable)`,
+which the state mirrors ignore.
+
+But `CreateSessionParams.channel` is client-chosen — the spec's own doc comment
+says "client-chosen, e.g. `ahp-session:/<uuid>`" — and VS Code, ahp-host
+(forks, automation runs), ahp-gateway, ahp-client and this app all name
+sessions `<provider>:/<uuid>`. Every one of those sessions' snapshots arrives
+`.unknown`: the session never loads, and nothing reports why.
+
+Consequence: with no workaround, an app on this package shows no session from
+any host it is actually used with. `AppStore.applySnapshot(_:as:)` decodes the
+raw state as the kind the app subscribed to (`Store/SnapshotKind.swift`), the
+way the spec's reducers already route actions — by channel, not by scheme.
+
+**Suggested fix upstream:** either require `ahp-session:` for session URIs in
+the spec (a breaking change for every existing session), or let the subscriber
+say what it subscribed to — e.g. an `AHPClient.subscribe` that takes the
+expected kind — and fall back to shape for schemes the table does not know.

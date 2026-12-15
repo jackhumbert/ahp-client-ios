@@ -616,7 +616,7 @@
 			repositoryURL = "https://github.com/microsoft/agent-host-protocol.git";
 			requirement = {
 				kind = revision;
-				revision = 1ef0642965efaa7ef98caff287bca923fbc80ec6;
+				revision = 47e5e83367002182b13cbd5acb6587790edda77a;
 			};
 		};
 		AA000001304700000003 /* XCRemoteSwiftPackageReference "dev-tunnels-swift" */ = {

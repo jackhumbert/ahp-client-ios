@@ -6,7 +6,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/microsoft/agent-host-protocol.git",
       "state" : {
-        "revision" : "1ef0642965efaa7ef98caff287bca923fbc80ec6"
+        "revision" : "47e5e83367002182b13cbd5acb6587790edda77a"
       }
     },
     {

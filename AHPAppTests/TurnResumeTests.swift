@@ -16,13 +16,13 @@ struct TurnResumeTests {
     }
 
     private func turn(_ id: String, state: TurnState = .error, parts: [ResponsePart]) -> Turn {
-        Turn(
+        .materialized(MaterializedTurn(
             id: id,
             startedAt: "2026-01-01T00:00:00.000Z",
             message: Message(text: id, origin: MessageOrigin(kind: .user)),
             responseParts: parts,
             state: state
-        )
+        ))
     }
 
     private func chat(turns: [Turn], active: ActiveTurn? = nil) -> ChatState {

@@ -8,7 +8,7 @@ iPhone and iPad, iOS 26 and later.
 >
 > A fork of `AHPApp`, the sample app in
 > [`microsoft/agent-host-protocol`][upstream], pinned to its `main` at
-> `1ef06429` (spec 1.1.0, not yet tagged) ([`UPSTREAM.md`](UPSTREAM.md)).
+> `47e5e833` (spec 1.2.0, not yet tagged) ([`UPSTREAM.md`](UPSTREAM.md)).
 > Upstream's app had not compiled against its
 > own package since the protocol moved conversations onto chat channels
 > ([`docs/deferred-upstream.md`](docs/deferred-upstream.md)); this fork is ported

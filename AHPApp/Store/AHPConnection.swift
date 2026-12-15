@@ -197,6 +197,10 @@ actor AHPConnection {
                 answer.yield(true)
             } catch AHPClientError.rpc {
                 answer.yield(true)
+            } catch AHPClientError.decoding {
+                // The package's typed `ping` wants a `null` result; a host
+                // that answers `{}` has still answered.
+                answer.yield(true)
             } catch {
                 answer.yield(false)
             }
@@ -467,6 +471,17 @@ actor AHPConnection {
             if let callback = onAction {
                 await MainActor.run { callback(envelope) }
             }
+        case .actionDecodingFailed(_, let seq, let origin, _, let error):
+            // An action this package version can't decode still advances the
+            // cursor, so a reconnect doesn't replay it forever (upstream's app
+            // does the same).
+            serverSeq = max(serverSeq, seq)
+            if let origin, origin.clientId == clientId {
+                pendingOutboundActions.removeAll { $0.clientSeq <= origin.clientSeq }
+            }
+            #if DEBUG
+            print("[AHPConnection] failed to decode action: \(error)")
+            #endif
         case .sessionAdded(let params):
             if let callback = onNotification {
                 await MainActor.run { callback(.sessionAdded(params)) }

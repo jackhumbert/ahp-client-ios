@@ -1255,7 +1255,7 @@ final class AppStore {
 
             // Subscribe to the new session
             if let snapshot = try await connection.subscribe(resource: uri) {
-                applySnapshot(snapshot)
+                applySnapshot(snapshot, as: .session)
             }
             retainedSessionURIs.insert(uri)
             autoPrefetchedSessionURIs.remove(uri)
@@ -1654,7 +1654,12 @@ final class AppStore {
 
     // MARK: - Private: State Management
 
-    func applySnapshot(_ snapshot: Snapshot) {
+    /// Apply a subscribe or reconnect snapshot. `kind` is what the app
+    /// subscribed to; without it, the table the channel is already in says.
+    /// Either way an `.unknown` state is read as that kind (see
+    /// ``ChannelKind``), never judged by the URI's scheme.
+    func applySnapshot(_ snapshot: Snapshot, as kind: ChannelKind? = nil) {
+        let snapshot = snapshot.resolved(as: kind ?? knownKind(of: snapshot.resource))
         switch snapshot.state {
         case .root(let state):
             rootState = state
@@ -1673,6 +1678,14 @@ final class AppStore {
             // subscribes to none of them.
             break
         }
+    }
+
+    /// The kind of a channel the app already holds or is subscribing to.
+    private func knownKind(of uri: String) -> ChannelKind? {
+        if chats[uri] != nil || subscribingChats.contains(uri) { return .chat }
+        if terminals[uri] != nil || subscribingTerminals.contains(uri) { return .terminal }
+        if sessions[uri] != nil || syncingSessionURIs.contains(uri) { return .session }
+        return nil
     }
 
     /// Route an incoming action by the channel it was published on.
@@ -1781,7 +1794,7 @@ final class AppStore {
                         try? await self.connection.unsubscribe(resource: desired)
                         return
                     }
-                    self.applySnapshot(snapshot)
+                    self.applySnapshot(snapshot, as: .chat)
                 }
             } catch {
                 self.errorMessage = error.localizedDescription
@@ -1976,7 +1989,7 @@ final class AppStore {
 
         do {
             if let snapshot = try await connection.subscribe(resource: uri) {
-                applySnapshot(snapshot)
+                applySnapshot(snapshot, as: .session)
             }
             sessionDebugStatus.lastSessionRefreshAt = now()
             sessionDebugStatus.lastSessionRefreshURI = uri
@@ -1998,7 +2011,7 @@ final class AppStore {
 
             do {
                 if let snapshot = try await connection.subscribe(resource: uri) {
-                    applySnapshot(snapshot)
+                    applySnapshot(snapshot, as: .session)
                 }
                 sessionDebugStatus.lastSessionRefreshAt = now()
                 sessionDebugStatus.lastSessionRefreshURI = uri
@@ -2148,7 +2161,7 @@ final class AppStore {
         defer { subscribingTerminals.remove(uri) }
         do {
             if let snapshot = try await connection.subscribe(resource: uri) {
-                applySnapshot(snapshot)
+                applySnapshot(snapshot, as: .terminal)
             }
         } catch {
             print("[AHP] Terminal subscribe failed for \(uri): \(error)")
