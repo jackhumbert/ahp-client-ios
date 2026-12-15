@@ -17,6 +17,7 @@ struct ChatView: View {
     @State private var activeTerminalURI: String?
     @State private var browsingFiles = false
     @State private var sharing = false
+    @State private var scheduling = false
     /// A file a link in a reply points at, open in a sheet.
     @State private var openedFile: FileLink?
     /// Currently presented input request in the modal sheet.
@@ -332,6 +333,15 @@ struct ChatView: View {
                     default:
                         EmptyView()
                     }
+                    if store.automationCapabilities?.create != nil,
+                       store.automationCapabilities?.oneTime != nil,
+                       store.automationCapabilities?.targets?.chat != nil,
+                       !store.isCurrentChatReadOnly {
+                        Button("Send Later…", systemImage: "clock") {
+                            scheduling = true
+                        }
+                        .disabled(store.connectionState != .connected)
+                    }
                     Button("Reconnect", systemImage: "arrow.trianglehead.2.clockwise") {
                         Task { await store.reconnect() }
                     }
@@ -357,6 +367,12 @@ struct ChatView: View {
         .environment(\.quoteReply) { selection in
             inputText = QuoteReply.draft(inputText, quoting: selection)
             inputFocused = true
+        }
+        .sheet(isPresented: $scheduling) {
+            if let session = store.selectedSessionURI, let chat = store.currentChatURI {
+                AutomationEditorView(chat: (session: session, chat: chat), initialTitle: "Later in \(chatTitle)")
+                    .environment(store)
+            }
         }
         .sheet(isPresented: $sharing) {
             if let uri = store.selectedSessionURI {

@@ -140,6 +140,11 @@ Before blaming the app for something missing on screen, look at the wire:
   agent on `127.0.0.1:4398` whose every turn opens a read-only worker chat
   (linked from a `subagent` tool result) and lists it with a background shell;
   both keep running after the turn ends, then leave the list.
+- **Automations**: `scripts/automation_host.py` serves the echo agent on
+  `127.0.0.1:4399` with every automation capability and an in-memory store.
+  `AHPAppTests/AutomationsLiveTests.swift` drives the store against it when
+  run with `TEST_RUNNER_AHP_LIVE_AUTOMATION_HOST=127.0.0.1:4399`, and is
+  skipped otherwise.
 - **What the app received**: `xcrun simctl launch --console-pty …` prints the
   app's `[AHP] Received action:` lines, one per action and channel.
 

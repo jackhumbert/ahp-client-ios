@@ -103,6 +103,13 @@ final class AppStore {
     /// result references a terminal resource.
     var terminals: [String: TerminalState] = [:]
 
+    /// What the host offers for automations (`InitializeResult.automations`);
+    /// `nil` when it has none, which hides the Automations screen.
+    var automationCapabilities: AutomationCapabilities?
+
+    /// The automation catalogue, once the Automations screen subscribed to it.
+    var automations: AutomationState?
+
     /// What this connection may do with sharing, per session URI (the
     /// ahp-py extension; see `SessionSharing.swift`). Absent until asked.
     var sessionSharing: [String: SessionSharing] = [:]
@@ -450,7 +457,7 @@ final class AppStore {
 
     // MARK: - Private
 
-    private let connection: AHPConnection
+    let connection: AHPConnection
     private let currentDateProvider: () -> Date
     private let reconnectBannerDelayNanoseconds: UInt64
     private var connectionSetupTask: Task<Void, Never>?
@@ -935,6 +942,7 @@ final class AppStore {
             do {
                 let result = try await connection.connect(to: url, headers: headers)
                 defaultDirectory = result.defaultDirectory
+                automationCapabilities = result.automations
 
                 // Apply initial snapshots — these overwrite matching resources
                 // in place rather than requiring a full clear first.
@@ -1224,6 +1232,8 @@ final class AppStore {
         authRequiredResources.removeAll()
         authenticatingSessions.removeAll()
         sessionSharing.removeAll()
+        automations = nil
+        automationCapabilities = nil
         selectedSessionURI = nil
         rootState = RootState(agents: [])
         setReconnectInFlight(false)
@@ -1678,9 +1688,11 @@ final class AppStore {
             staleChatURIs.remove(snapshot.resource)
         case .terminal(let state):
             terminals[snapshot.resource] = state
+        case .automations(let state):
+            automations = state
         default:
-            // changeset, resource watch, annotations, automations: this app
-            // subscribes to none of them.
+            // changeset, resource watch, annotations: this app subscribes to
+            // none of them.
             break
         }
     }
@@ -1704,6 +1716,22 @@ final class AppStore {
         let channel = envelope.channel
         print("[AHP] Received action: \(action), serverSeq: \(envelope.serverSeq), channel: \(channel)")
 
+        // A rejected action changed nothing on the host, so it changes nothing
+        // here either (upstream fixed its state mirrors the same way, #586).
+        // An action of ours that was refused says why.
+        if let reason = envelope.rejectionReason {
+            if envelope.origin?.clientId == connection.clientId {
+                errorMessage = "The host refused that: \(reason)"
+            }
+            return
+        }
+
+        if channel == AutomationsChannel.uri {
+            if let state = automations {
+                automations = automationReducer(state: state, action: action)
+            }
+            return
+        }
         if channel == "ahp-root://" {
             rootState = rootReducer(state: rootState, action: action)
             return

@@ -113,6 +113,7 @@ struct SidebarView: View {
     @State private var newSessionDirectory: String?
     @State private var editingServer: ServerConfiguration?
     @State private var showingTunnels = false
+    @State private var showingAutomations = false
     /// The host's files, browsed from its root rather than a session's folder.
     @State private var browsingFiles = false
     @AppStorage("sessionGroupingMode") private var groupingMode: SessionGroupingMode = .byTime
@@ -331,6 +332,13 @@ struct SidebarView: View {
                                     Label("Browse Files", systemImage: "folder")
                                 }
                             }
+                            if store.connectionState == .connected, store.automationCapabilities != nil {
+                                Button {
+                                    showingAutomations = true
+                                } label: {
+                                    Label("Automations", systemImage: "clock.arrow.circlepath")
+                                }
+                            }
                             Button {
                                 Task {
                                     if store.connectionState == .connected {
@@ -413,6 +421,10 @@ struct SidebarView: View {
                 FolderBrowserView(start: root)
                     .environment(store)
             }
+        }
+        .sheet(isPresented: $showingAutomations) {
+            AutomationsView()
+                .environment(store)
         }
         .sheet(isPresented: $showingTunnels) {
             NavigationStack {

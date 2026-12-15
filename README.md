@@ -43,6 +43,20 @@ As inherited from upstream, plus the session settings:
   session someone else shared with you says **Shared with you** in the same
   menu. The app asks `ahp-py/sessionGrants` once per session to tell these
   apart, because the package does not keep the host's capability flags
+- Automations, on a host that has them (`InitializeResult.automations`):
+  **Automations** in the session list's **⋯** menu lists each one with when
+  it runs and when it runs next or how its last run went. Swipe to run one
+  now or delete it; tap one for its message, agent and folder, an on/off
+  switch for its schedule, **Run Now**, and its recent runs, each opening
+  the session it used. **+** adds one: a message, an agent and folder, and
+  when it runs (by hand, once at a time, or every hour, day or weekday, or a
+  cron expression of your own), plus where each run goes (a new session, or
+  the last run's session) where the host offers it. A host that can check a
+  definition (`validate`) does so before it is saved, and its objections are
+  shown. A refused change says why
+- **Send Later…** in the chat's **⋯** menu schedules a message into the
+  current chat at a time you pick: a one-time automation that targets this
+  chat, offered where the host supports both (`oneTime`, `targets.chat`)
 - Browse sessions, and start new ones with an agent, model and working
   directory — picked from pinned or recent folders, by browsing the host's folders
   (push navigation, a filter, swipe to choose or pin; through a gateway too,

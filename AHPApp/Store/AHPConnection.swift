@@ -331,6 +331,12 @@ actor AHPConnection {
         )
     }
 
+    /// A command the app sends itself (automations), with the same error
+    /// mapping and timeout handling as every other request.
+    func request<P: Encodable & Sendable, R: Decodable & Sendable>(method: String, params: P) async throws -> R {
+        try await sendRequest(method: method, params: params)
+    }
+
     // MARK: - Session sharing (ahp-py extension, see SessionSharing.swift)
 
     /// Whether and with whom `session` is shared, as far as this connection
@@ -780,7 +786,8 @@ actor AHPConnection {
             serverSeq: handle.serverSeq,
             snapshots: [snapshot],
             defaultDirectory: handle.defaultDirectory,
-            completionTriggerCharacters: handle.completionTriggerCharacters
+            completionTriggerCharacters: handle.completionTriggerCharacters,
+            automations: handle.automations
         )
     }
 
