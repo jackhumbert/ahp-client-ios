@@ -166,7 +166,7 @@ struct AgentPicker: View {
             Picker("Model", selection: $selectedModel) {
                 Text("Default").tag("")
                 if let agent = selectedAgent {
-                    ForEach(agent.models, id: \.id) { model in
+                    ForEach(agent.pickableModels, id: \.id) { model in
                         Text(model.name).tag(model.id)
                     }
                 }

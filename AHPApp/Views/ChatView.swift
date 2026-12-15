@@ -18,6 +18,7 @@ struct ChatView: View {
     @State private var browsingFiles = false
     @State private var sharing = false
     @State private var scheduling = false
+    @State private var summarizing = false
     /// A file a link in a reply points at, open in a sheet.
     @State private var openedFile: FileLink?
     /// Currently presented input request in the modal sheet.
@@ -321,6 +322,12 @@ struct ChatView: View {
                         }
                     }
                     .disabled(store.connectionState != .connected)
+                    if store.summaryModel != nil, !(store.currentChat?.turns.isEmpty ?? true) {
+                        Button("Summarize", systemImage: "text.append") {
+                            summarizing = true
+                        }
+                        .disabled(store.connectionState != .connected)
+                    }
                     switch sharingState {
                     case .owner(let grants)?:
                         Button(grants.isEmpty ? "Share…" : "Shared with \(grants.count)…",
@@ -367,6 +374,10 @@ struct ChatView: View {
         .environment(\.quoteReply) { selection in
             inputText = QuoteReply.draft(inputText, quoting: selection)
             inputFocused = true
+        }
+        .sheet(isPresented: $summarizing) {
+            ChatSummaryView()
+                .environment(store)
         }
         .sheet(isPresented: $scheduling) {
             if let session = store.selectedSessionURI, let chat = store.currentChatURI {
@@ -934,11 +945,11 @@ private struct SessionModelPickerModel {
 
     init?(session: SessionState, agents: [AgentInfo], selectedModelId: String?) {
         guard let agent = agents.first(where: { $0.provider == session.provider }),
-              !agent.models.isEmpty else {
+              !agent.pickableModels.isEmpty else {
             return nil
         }
 
-        let options = agent.models.map { model in
+        let options = agent.pickableModels.map { model in
             SessionModelOption(id: model.id, label: model.name)
         }
         let currentModelId = selectedModelId

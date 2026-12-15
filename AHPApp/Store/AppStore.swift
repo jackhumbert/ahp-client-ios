@@ -107,6 +107,9 @@ final class AppStore {
     /// `nil` when it has none, which hides the Automations screen.
     var automationCapabilities: AutomationCapabilities?
 
+    /// One-off model answers (`ext-model-responses`) by channel, while shown.
+    var modelResponses: [String: ModelResponse] = [:]
+
     /// The automation catalogue, once the Automations screen subscribed to it.
     var automations: AutomationState?
 
@@ -1234,6 +1237,7 @@ final class AppStore {
         sessionSharing.removeAll()
         automations = nil
         automationCapabilities = nil
+        modelResponses.removeAll()
         selectedSessionURI = nil
         rootState = RootState(agents: [])
         setReconnectInFlight(false)
@@ -1726,6 +1730,9 @@ final class AppStore {
             return
         }
 
+        if applyModelResponseAction(action, channel: channel) {
+            return
+        }
         if channel == AutomationsChannel.uri {
             if let state = automations {
                 automations = automationReducer(state: state, action: action)

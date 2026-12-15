@@ -145,6 +145,9 @@ Before blaming the app for something missing on screen, look at the wire:
   `AHPAppTests/AutomationsLiveTests.swift` drives the store against it when
   run with `TEST_RUNNER_AHP_LIVE_AUTOMATION_HOST=127.0.0.1:4399`, and is
   skipped otherwise.
+- **Summaries**: `AHPAppTests/ModelResponsesTests.swift`'s live suite asks
+  `python -m ahp_host` (whose echo agent has a hidden utility model) for one,
+  when run with `TEST_RUNNER_AHP_LIVE_HOST=127.0.0.1:<port>`.
 - **What the app received**: `xcrun simctl launch --console-pty …` prints the
   app's `[AHP] Received action:` lines, one per action and channel.
 

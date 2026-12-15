@@ -57,6 +57,13 @@ As inherited from upstream, plus the session settings:
 - **Send Later…** in the chat's **⋯** menu schedules a message into the
   current chat at a time you pick: a one-time automation that targets this
   chat, offered where the host supports both (`oneTime`, `targets.chat`)
+- **Summarize** in the chat's **⋯** menu: a few bullets on what was asked,
+  what the agent did, where it stands and what's waiting on you, written by
+  the agent's small utility model in a one-off call that adds nothing to the
+  chat (upstream's `ext-model-responses` extension; the Claude Code host
+  uses its Haiku-class model). Offered where the agent recommends a model
+  (`x-utilityModel`) or has one that answers such calls. A model the host
+  marks for these calls only (`x-isHidden`) is left out of the model pickers
 - Browse sessions, and start new ones with an agent, model and working
   directory — picked from pinned or recent folders, by browsing the host's folders
   (push navigation, a filter, swipe to choose or pin; through a gateway too,
