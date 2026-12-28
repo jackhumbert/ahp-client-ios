@@ -64,6 +64,14 @@ As inherited from upstream, plus the session settings:
   uses its Haiku-class model). Offered where the agent recommends a model
   (`x-utilityModel`) or has one that answers such calls. A model the host
   marks for these calls only (`x-isHidden`) is left out of the model pickers
+- **Display fonts the host declares** (`ahp-py`'s `ahp-py/fonts _meta`
+  extension). A host whose agents write in a script this OS has no font for —
+  a constructed language's logograms, an icon set — names the file and the
+  codepoint ranges it is for: the app downloads it over the connection's own
+  `resourceRead`, checks its hash, registers it for this app alone (never the
+  system), and draws the declared ranges with it so the glyphs land inline in
+  the text, like emoji. A host that declares nothing changes nothing; a font
+  is applied only to the ranges it was declared for
 - Browse sessions, and start new ones with an agent, model and working
   directory — picked from pinned or recent folders, by browsing the host's folders
   (push navigation, a filter, swipe to choose or pin; through a gateway too,

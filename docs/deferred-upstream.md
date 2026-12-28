@@ -97,3 +97,29 @@ way the spec's reducers already route actions — by channel, not by scheme.
 the spec (a breaking change for every existing session), or let the subscriber
 say what it subscribed to — e.g. an `AHPClient.subscribe` that takes the
 expected kind — and fall back to shape for schemes the table does not know.
+
+
+## 3. `InitializeResult._meta` never reaches a `HostHandle`
+
+**Measured** at the pin this repository resolves (`47e5e833`,
+`Package.resolved`), `AgentHostProtocolClient`.
+
+The generated wire type carries the extension slot — `public var meta:
+[String: AnyCodable]?` on `InitializeResult`
+(`Generated/Commands.generated.swift`, "implementation-specific extension
+metadata advertised by the host"). But `HostRuntime.connect` copies only the
+typed fields into the runtime state (`state.automations = init1.automations`,
+`state.completionTriggerCharacters`, …), and `HostHandle` has field for none of
+them either — so a host's namespaced `_meta` capability (ahp-py puts display
+fonts there, `ahp_protocol.ext.fonts`; the VS Code client reads its own key the
+same way) is invisible to any app built on `MultiHostClient`. The host would
+have to put a font list into a typed `InitializeResult` field for this client
+to see it, which is exactly what the `_meta` contract exists to avoid.
+
+This app works around it by sending a second, read-only `initialize` over the
+live connection (`AHPConnection.initializeMeta()`), a request the ahp-py host
+answers idempotently; a host that refuses a second `initialize` yields no
+fonts. Upstream carrying `_meta` into `HostHandle` would let the app ask once.
+
+**Suggested fix upstream:** add `meta: [String: AnyCodable]?` to `HostHandle`
+and copy `init1.meta` into it in `HostRuntime` beside the typed fields.

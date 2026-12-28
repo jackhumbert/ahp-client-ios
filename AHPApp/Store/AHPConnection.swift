@@ -108,6 +108,9 @@ actor AHPConnection {
     /// Last `serverSeq` received from the server. Internal so tests can inspect it.
     var serverSeq = 0
     private var subscriptions: [String] = []
+    /// The protocol version the last connect negotiated, for a re-asking
+    /// `initialize`.
+    private var negotiatedVersion: String?
     private var pendingOutboundActions: [PendingOutboundAction] = []
     private(set) var state: ConnectionState = .disconnected
 
@@ -768,6 +771,40 @@ actor AHPConnection {
     private func updateProtocolState(from handle: HostHandle) {
         serverSeq = handle.serverSeq
         subscriptions = handle.subscriptions
+        negotiatedVersion = handle.protocolVersion
+    }
+
+    /// A raw `initialize` re-asking the host for its `InitializeResult`, whose
+    /// `_meta` the SDK's `HostHandle` drops (upstream keeps only the typed
+    /// fields; recorded in `docs/deferred-upstream.md`). A host that refuses a
+    /// second `initialize` just yields no metadata: nothing else changes, and
+    /// nothing here can — the app sends nothing but the handshake again.
+    func initializeMeta() async -> [String: Any]? {
+        guard let client = multiHostClient else { return nil }
+        guard let handle = await client.client(for: hostId) else { return nil }
+        struct RawInitializeParams: Encodable {
+            var channel: String
+            var clientId: String
+            var protocolVersions: [String]
+            var initialSubscriptions: [String]
+        }
+        let params = RawInitializeParams(
+            channel: RootResourceURI,
+            clientId: clientId,
+            protocolVersions: [negotiatedVersion ?? "0.1.0"],
+            initialSubscriptions: []
+        )
+        guard let data = try? JSONEncoder().encode(params) else { return nil }
+        do {
+            let result = try await handle.requestRaw(method: "initialize", paramsData: data)
+            guard let decoded = try JSONSerialization.jsonObject(with: result) as? [String: Any] else {
+                return nil
+            }
+            return decoded["_meta"] as? [String: Any]
+        } catch {
+            print("[AHP] re-asking initialize for _meta was refused: \(error)")
+            return nil
+        }
     }
 
     private func initializeResult(from handle: HostHandle) -> InitializeResult {

@@ -417,6 +417,20 @@ final class AppStore {
         return HostFile(uri: uri, data: data, contentType: result.contentType)
     }
 
+    /// Read the host's own font declaration and hand it to `FontAssets`.
+    private func syncDeclaredFonts() async {
+        let meta = await connection.initializeMeta()
+        let declarations = FontDeclarationParser.parse(metaValue: meta?["ahp-py/fonts"])
+        guard !declarations.isEmpty else {
+            FontAssets.shared.clear()
+            return
+        }
+        print("[AHP] host declares \(declarations.count) font(s): \(declarations.map(\.family).joined(separator: ", "))")
+        await FontAssets.shared.sync(declarations) { uri in
+            try await self.readFile(uri)
+        }
+    }
+
     /// The working folder of the open session, for browsing and resolving
     /// relative links in its replies.
     var currentWorkingDirectory: String? {
@@ -946,6 +960,13 @@ final class AppStore {
                 let result = try await connection.connect(to: url, headers: headers)
                 defaultDirectory = result.defaultDirectory
                 automationCapabilities = result.automations
+
+                // The host may offer display fonts for the scripts it serves
+                // (`_meta["ahp-py/fonts"]`, ahp-py's `ext/fonts`): fetch the
+                // files, register them in-process, and let text views apply
+                // them by range. The SDK's copy of the connect result drops
+                // `_meta`, so this reads the host's answer directly.
+                await syncDeclaredFonts()
 
                 // Apply initial snapshots — these overwrite matching resources
                 // in place rather than requiring a full clear first.
