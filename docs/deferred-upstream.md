@@ -116,10 +116,11 @@ same way) is invisible to any app built on `MultiHostClient`. The host would
 have to put a font list into a typed `InitializeResult` field for this client
 to see it, which is exactly what the `_meta` contract exists to avoid.
 
-This app works around it by sending a second, read-only `initialize` over the
-live connection (`AHPConnection.initializeMeta()`), a request the ahp-py host
-answers idempotently; a host that refuses a second `initialize` yields no
-fonts. Upstream carrying `_meta` into `HostHandle` would let the app ask once.
+This app works around it by reading `_meta` from the `initialize` reply as it
+passes through the app's transport wrapper (`OpenReportingTransport` in
+`AHPConnection.swift`). Asking again with a second `initialize` is not an
+option: ahp-gateway answers it "already initialized". (Separately, ahp-gateway
+does not pass its hosts' fonts on, so fonts work only on a direct connection.)
 
 **Suggested fix upstream:** add `meta: [String: AnyCodable]?` to `HostHandle`
 and copy `init1.meta` into it in `HostRuntime` beside the typed fields.

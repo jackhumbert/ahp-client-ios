@@ -9,14 +9,14 @@
 /// for, so a broken or malicious font can never restyle ordinary text.
 ///
 /// Upstream's SDK drops `InitializeResult.meta` on the floor (`HostRuntime`
-/// keeps only the typed fields on `HostHandle`), so `AppStore` re-reads the
-/// result with a direct `initialize` request on the live connection — see
-/// `AHPConnection.initializeMeta()` and the record in
+/// keeps only the typed fields on `HostHandle`), so `AHPConnection` reads it
+/// off the handshake reply as it arrives — see the record in
 /// `docs/deferred-upstream.md`.
 
 import CoreText
 import CryptoKit
 import Foundation
+import SwiftUI
 import UIKit
 
 // MARK: - Declaration
@@ -24,8 +24,7 @@ import UIKit
 /// One `FontDeclaration`. Parsing is tolerant by design — the value is peer
 /// data, so junk is dropped, never raised.
 struct FontDeclaration: Equatable {
-    /// The family the font registers under; glyphs are resolved with
-    /// `UIFont(name: family)` after registration.
+    /// The family the font file must hold.
     var family: String
     /// A `file:` URI this host serves — fetched with `resourceRead`.
     var uri: String
@@ -87,9 +86,11 @@ enum FontDeclarationParser {
 // MARK: - The store
 
 @MainActor
+@Observable
 final class FontAssets {
     /// Shared because text views reach for it at draw time; threading the
-    /// store through every view initializer would buy nothing.
+    /// store through every view initializer would buy nothing. Observable, so
+    /// text already on screen redraws when a font arrives after it.
     static let shared = FontAssets()
 
     /// One downloaded-and-registered font.
@@ -97,99 +98,100 @@ final class FontAssets {
         var font: UIFont
         var ranges: [ClosedRange<Int>]
 
-        func covers(_ codepoint: UInt32) -> Bool {
-            ranges.contains { $0.contains(Int(codepoint)) }
+        func covers(_ character: Character) -> Bool {
+            guard let scalar = character.unicodeScalars.first else { return false }
+            return ranges.contains { $0.contains(Int(scalar.value)) }
         }
     }
 
     /// In declaration order; the first range a codepoint falls into wins.
     private var installed: [Installed] = []
-    /// Digests fetched and written this process, so a reconnect skips the
-    /// download (registration happens either way; fonts don't survive the
-    /// process, the fetched file does).
-    private var onDisk: Set<String> = []
-    /// Files fetched during this session, for the views' quick exit.
-    private(set) var hasDeclared = false
+
+    /// Whether there is any font to apply, for the views' quick exit.
+    var hasDeclared: Bool { !installed.isEmpty }
 
     #if DEBUG
     /// A test's hand: installed fonts without touching CoreText. Never set by
     /// the app.
     func setInstalledForTesting(_ fonts: [(ClosedRange<Int>, UIFont)]) {
         installed = fonts.map { Installed(font: $0.1, ranges: [$0.0]) }
-        hasDeclared = !installed.isEmpty
     }
     #endif
 
     func clear() {
+        guard hasDeclared else { return }
         installed = []
-        onDisk = []
-        hasDeclared = false
     }
 
     /// Fetch, verify and register each declaration, replacing the whole set (a
     /// reconnect's declaration is the truth). A font that fails its checks is
     /// skipped and the rest go on: one missing file costs one script, not the
-    /// connection.
+    /// connection. A cancelled sync (the app moved to another host) installs
+    /// nothing.
     func sync(
         _ declarations: [FontDeclaration],
         fetch: (String) async throws -> HostFile
     ) async {
         var next: [Installed] = []
-        var fetched = onDisk
         for declaration in declarations {
             do {
-                next.append(try await install(declaration, fetch: fetch, fetched: &fetched))
+                next.append(try await install(declaration, fetch: fetch))
             } catch {
                 print("[AHP] font \(declaration.family) not installed: \(error)")
             }
         }
+        guard !Task.isCancelled else { return }
         installed = next
-        onDisk = fetched
-        hasDeclared = !installed.isEmpty
     }
 
     private func install(
         _ declaration: FontDeclaration,
-        fetch: (String) async throws -> HostFile,
-        fetched: inout Set<String>
+        fetch: (String) async throws -> HostFile
     ) async throws -> Installed {
-        let suffix: String = switch declaration.contentType {
-        case "font/ttf": "ttf"
-        case "font/collection": "ttc"
-        default: "otf"
-        }
-        let directory = try Self.fontsDirectory()
-        // The digest names the file, so two hosts serving the same font share
-        // one download and a changed file is a different file.
-        let name = declaration.sha256 ?? "\(declaration.family).\(suffix)"
-        let file = directory.appendingPathComponent(name)
-        if declaration.sha256 != nil, fetched.contains(name),
-           (try? file.checkResourceIsReadable()) == true {
-            // Already fetched and verified this session; registration is all
-        } else {
-            let downloaded = try await fetch(declaration.uri)
-            let data = downloaded.data
-            guard !data.isEmpty else { throw CocoaError(.fileReadUnknown) }
-            if let sha256 = declaration.sha256 {
-                guard SHA256.hexDigest(data) == sha256 else {
-                    throw CocoaError(.fileReadCorruptFile)
-                }
-            }
-            try data.write(to: file, options: .atomic)
-            fetched.insert(name)
-        }
+        let file = try await verifiedFile(for: declaration, fetch: fetch)
 
         var registrationError: Unmanaged<CFError>?
-        guard CTFontManagerRegisterFontURLs(
-            [file as CFURL], .process, true, &registrationError
-        ) == .success else {
-            throw registrationError?.takeRetainedValue() ?? CocoaError(.fileReadUnknown)
+        if !CTFontManagerRegisterFontsForURL(file as CFURL, .process, &registrationError) {
+            let error = registrationError?.takeRetainedValue()
+            // Every reconnect registers the same file again.
+            guard let error, CFErrorGetCode(error) == CTFontManagerError.alreadyRegistered.rawValue else {
+                throw error ?? CocoaError(.fileReadUnknown)
+            }
         }
-        guard let font = UIFont(name: declaration.family, size: UIFont.smallSystemFontSize) else {
-            print("[AHP] font \(declaration.family) registered, but not by that family name")
-            throw CocoaError(.fileReadUnknown)
+        let descriptors = CTFontManagerCreateFontDescriptorsFromURL(file as CFURL) as? [CTFontDescriptor] ?? []
+        guard let descriptor = descriptors.first(where: {
+            CTFontDescriptorCopyAttribute($0, kCTFontFamilyNameAttribute) as? String == declaration.family
+        }) else {
+            print("[AHP] the file for font \(declaration.family) holds no family of that name")
+            throw CocoaError(.fileReadCorruptFile)
         }
+        let font = CTFontCreateWithFontDescriptor(descriptor, UIFont.smallSystemFontSize, nil) as UIFont
         return Installed(font: font, ranges: declaration.ranges)
+    }
+
+    /// The font's file on disk, downloaded unless an earlier run already did.
+    /// It is named by its content's digest, never by anything the host chose:
+    /// a changed file is a different file, two hosts serving the same font
+    /// share one, and no declaration can name a path outside the folder.
+    private func verifiedFile(
+        for declaration: FontDeclaration,
+        fetch: (String) async throws -> HostFile
+    ) async throws -> URL {
+        let directory = try Self.fontsDirectory()
+        if let sha256 = declaration.sha256 {
+            let file = directory.appendingPathComponent(sha256)
+            if let data = try? Data(contentsOf: file), SHA256.hexDigest(data) == sha256 {
+                return file
+            }
+        }
+        let data = try await fetch(declaration.uri).data
+        let digest = SHA256.hexDigest(data)
+        guard data.count == declaration.size, declaration.sha256 ?? digest == digest else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let file = directory.appendingPathComponent(digest)
+        try data.write(to: file, options: .atomic)
+        return file
     }
 
     private static func fontsDirectory() throws -> URL {
@@ -204,50 +206,58 @@ final class FontAssets {
 
     // MARK: - Applying
 
-    /// Sets the declared font on every character that falls into a declared
-    /// range, sized to the text around it. The host declared nothing: a nil
-    /// check, which is the common case.
-    func apply(to attributes: NSMutableAttributedString) {
-        guard hasDeclared else { return }
-        let text = attributes.string
-        var index = text.startIndex
-        var utf16 = 0
-        while index < text.endIndex {
-            let scalar = text[index].unicodeScalars.first
-            let width = scalar.map { $0.value > 0xFFFF ? 2 : 1 } ?? 1
-            if let match = scalar.flatMap({ firstInstalled(for: $0.value) }) {
-                // Consecutive covered scalars share the font (a sitelen pona
-                // line is a run of them).
-                var end = index
-                var length = 0
-                while end < text.endIndex,
-                      let value = text[end].unicodeScalars.first?.value,
-                      match.covers(value) {
-                    length += value > 0xFFFF ? 2 : 1
-                    end = text.index(after: end)
+    /// The stretches of `text` a declared font covers, in UTF-16 offsets, each
+    /// with its font. Walks whole characters, so a joiner or variation
+    /// selector stays in the run its base glyph is in.
+    func runs(in text: String) -> [(range: NSRange, font: UIFont)] {
+        guard hasDeclared else { return [] }
+        var runs: [(range: NSRange, font: UIFont)] = []
+        var current: Installed?
+        var start = 0
+        var offset = 0
+        for character in text {
+            // Consecutive covered characters share the font (a sitelen pona
+            // line is a run of them).
+            if current?.covers(character) != true {
+                if let current {
+                    runs.append((NSRange(location: start, length: offset - start), current.font))
                 }
-                let range = NSRange(location: utf16, length: length)
-                let around = attributes.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont
-                let size = around?.pointSize
-                    ?? UIFont.preferredFont(forTextStyle: .body).pointSize
-                attributes.addAttribute(.font, value: match.font.withSize(size), range: range)
-                index = end
-                utf16 += length
-                continue
+                current = installed.first { $0.covers(character) }
+                start = offset
             }
-            index = text.index(after: index)
-            utf16 += width
+            offset += character.utf16.count
+        }
+        if let current {
+            runs.append((NSRange(location: start, length: offset - start), current.font))
+        }
+        return runs
+    }
+
+    /// Sets the declared font on every character that falls into a declared
+    /// range, sized to the text around it.
+    func apply(to attributes: NSMutableAttributedString) {
+        for (range, font) in runs(in: attributes.string) {
+            let around = attributes.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont
+            let size = around?.pointSize ?? UIFont.preferredFont(forTextStyle: .body).pointSize
+            attributes.addAttribute(.font, value: font.withSize(size), range: range)
         }
     }
 
-    private func firstInstalled(for codepoint: UInt32) -> Installed? {
-        installed.first { $0.covers(codepoint) }
+    /// The same for the text SwiftUI's `Text` draws, at `size`.
+    func apply(to text: inout AttributedString, size: CGFloat) {
+        for (range, font) in runs(in: String(text.characters)) {
+            guard let range = Range<AttributedString.Index>(range, in: text) else { continue }
+            text[range].font = Font(font.withSize(size) as CTFont)
+            // `Text` swaps a code span's font for a monospaced one, which would
+            // lack the glyphs again.
+            text[range].inlinePresentationIntent?.remove(.code)
+        }
     }
 }
 
 extension SHA256 {
     /// Lowercase hex of the SHA-256 of *data*.
     static func hexDigest(_ data: Data) -> String {
-        digest(data: Array(data)).map { String(format: "%02x", $0) }.joined()
+        hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 }

@@ -71,7 +71,8 @@ As inherited from upstream, plus the session settings:
   `resourceRead`, checks its hash, registers it for this app alone (never the
   system), and draws the declared ranges with it so the glyphs land inline in
   the text, like emoji. A host that declares nothing changes nothing; a font
-  is applied only to the ranges it was declared for
+  is applied only to the ranges it was declared for. Direct connections only:
+  `ahp-gateway` does not pass its hosts' fonts on
 - Browse sessions, and start new ones with an agent, model and working
   directory — picked from pinned or recent folders, by browsing the host's folders
   (push navigation, a filter, swipe to choose or pin; through a gateway too,

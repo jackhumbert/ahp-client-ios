@@ -108,9 +108,9 @@ actor AHPConnection {
     /// Last `serverSeq` received from the server. Internal so tests can inspect it.
     var serverSeq = 0
     private var subscriptions: [String] = []
-    /// The protocol version the last connect negotiated, for a re-asking
-    /// `initialize`.
-    private var negotiatedVersion: String?
+    /// `InitializeResult._meta` from the last `initialize` reply, which the
+    /// SDK's `HostHandle` drops (recorded in `docs/deferred-upstream.md`).
+    private var handshakeMeta: [String: AnyCodable]?
     private var pendingOutboundActions: [PendingOutboundAction] = []
     private(set) var state: ConnectionState = .disconnected
 
@@ -455,6 +455,8 @@ actor AHPConnection {
             transportFactory: { [transportFactory, weak self] _ in
                 OpenReportingTransport(inner: try await transportFactory(url, headers)) {
                     await self?.transportOpened()
+                } onInitialized: { meta in
+                    await self?.setHandshakeMeta(meta)
                 }
             }
         )
@@ -476,6 +478,10 @@ actor AHPConnection {
         if let callback = onTransportOpened {
             await MainActor.run { callback() }
         }
+    }
+
+    private func setHandshakeMeta(_ meta: [String: AnyCodable]?) {
+        handshakeMeta = meta
     }
 
     private func startEventTasks(for client: MultiHostClient) async {
@@ -771,40 +777,6 @@ actor AHPConnection {
     private func updateProtocolState(from handle: HostHandle) {
         serverSeq = handle.serverSeq
         subscriptions = handle.subscriptions
-        negotiatedVersion = handle.protocolVersion
-    }
-
-    /// A raw `initialize` re-asking the host for its `InitializeResult`, whose
-    /// `_meta` the SDK's `HostHandle` drops (upstream keeps only the typed
-    /// fields; recorded in `docs/deferred-upstream.md`). A host that refuses a
-    /// second `initialize` just yields no metadata: nothing else changes, and
-    /// nothing here can — the app sends nothing but the handshake again.
-    func initializeMeta() async -> [String: Any]? {
-        guard let client = multiHostClient else { return nil }
-        guard let handle = await client.client(for: hostId) else { return nil }
-        struct RawInitializeParams: Encodable {
-            var channel: String
-            var clientId: String
-            var protocolVersions: [String]
-            var initialSubscriptions: [String]
-        }
-        let params = RawInitializeParams(
-            channel: RootResourceURI,
-            clientId: clientId,
-            protocolVersions: [negotiatedVersion ?? "0.1.0"],
-            initialSubscriptions: []
-        )
-        guard let data = try? JSONEncoder().encode(params) else { return nil }
-        do {
-            let result = try await handle.requestRaw(method: "initialize", paramsData: data)
-            guard let decoded = try JSONSerialization.jsonObject(with: result) as? [String: Any] else {
-                return nil
-            }
-            return decoded["_meta"] as? [String: Any]
-        } catch {
-            print("[AHP] re-asking initialize for _meta was refused: \(error)")
-            return nil
-        }
     }
 
     private func initializeResult(from handle: HostHandle) -> InitializeResult {
@@ -818,7 +790,7 @@ actor AHPConnection {
             state: .root(root),
             fromSeq: handle.serverSeq
         )
-        return InitializeResult(
+        var result = InitializeResult(
             protocolVersion: handle.protocolVersion ?? "0.1.0",
             serverSeq: handle.serverSeq,
             snapshots: [snapshot],
@@ -826,6 +798,8 @@ actor AHPConnection {
             completionTriggerCharacters: handle.completionTriggerCharacters,
             automations: handle.automations
         )
+        result.meta = handshakeMeta
+        return result
     }
 
     private func emptyReconnectResult() -> ReconnectResult {
@@ -901,13 +875,23 @@ actor AHPConnection {
 /// Passes a transport through, reporting once when its first send completes.
 /// The WebSocket opens lazily on that send, so this is the moment the socket
 /// and TLS are up and the handshake request is on the wire.
+///
+/// It also reports the `_meta` of the `initialize` reply as it passes: the SDK
+/// drops it, and asking again would put a second `initialize` on the wire,
+/// which a host may refuse.
 private actor OpenReportingTransport: AHPKeepAliveTransport {
     private let inner: any AHPTransport
     private var onOpen: (@Sendable () async -> Void)?
+    private var onInitialized: (@Sendable ([String: AnyCodable]?) async -> Void)?
 
-    init(inner: any AHPTransport, onOpen: @escaping @Sendable () async -> Void) {
+    init(
+        inner: any AHPTransport,
+        onOpen: @escaping @Sendable () async -> Void,
+        onInitialized: @escaping @Sendable ([String: AnyCodable]?) async -> Void
+    ) {
         self.inner = inner
         self.onOpen = onOpen
+        self.onInitialized = onInitialized
     }
 
     func send(_ message: TransportMessage) async throws {
@@ -919,7 +903,18 @@ private actor OpenReportingTransport: AHPKeepAliveTransport {
     }
 
     func recv() async throws -> TransportMessage? {
-        try await inner.recv()
+        let message = try await inner.recv()
+        // The first successful reply ends the handshake: `initialize`'s names
+        // a protocol version, `reconnect`'s does not. A refused `reconnect` is
+        // an error reply, and an `initialize` follows it.
+        if let onInitialized, let message,
+           case .successResponse(_, let result)? = try? message.intoParsed() {
+            self.onInitialized = nil
+            if let result = result.value as? [String: Any], result["protocolVersion"] != nil {
+                await onInitialized((result["_meta"] as? [String: Any])?.mapValues { AnyCodable($0) })
+            }
+        }
+        return message
     }
 
     func close() async throws {

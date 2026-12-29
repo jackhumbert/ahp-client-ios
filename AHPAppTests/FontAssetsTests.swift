@@ -1,9 +1,12 @@
+import CryptoKit
+import SwiftUI
 import Testing
 import UIKit
 @testable import AHPApp
 
 /// A host's font declaration is peer data; these pin the parser's checks and
 /// the range application that turns a declaration into styled text.
+@Suite(.serialized)
 struct FontAssetsTests {
     private let good: [String: Any] = [
         "family": "nasin nanpa",
@@ -61,12 +64,13 @@ struct FontAssetsTests {
     /// declared range: the pair shows the font lands only where declared.
     private static let covered = "\u{F1954}"
     private static let uncovered = "\u{F17FF}"
+    private static let declared = UIFont(name: "Courier", size: 12)!
 
     @MainActor
     @Test func declaredRangesGetTheFontAndOthersDoNot() {
         let assets = FontAssets.shared
         let base = UIFont.systemFont(ofSize: 17)
-        assets.setInstalledForTesting([(0xF1900...0xF19BF, UIFont.systemFont(ofSize: 12))])
+        assets.setInstalledForTesting([(0xF1900...0xF19BF, Self.declared)])
         defer { assets.clear() }
 
         let text = NSMutableAttributedString(
@@ -75,23 +79,27 @@ struct FontAssetsTests {
         )
         assets.apply(to: text)
 
-        // a(0) ' '(1) glyph(2) p l a i n(3-7) ' '(8) glyph(9) uncovered(10) b(11)
-        #expect(text.string.utf16.count == 12)
+        // In UTF-16, where each of these glyphs is two units:
+        // a(0) ' '(1) glyph(2-3) p l a i n(4-8) ' '(9) glyph(10-11)
+        // uncovered(12-13) b(14)
+        #expect(text.string.utf16.count == 15)
         // `a ` untouched.
         #expect(text.attribute(.font, at: 0, effectiveRange: nil) as? UIFont == base)
         // The first glyph: the declared font, sized to the text around it, as
         // a run that covers only the glyph.
         var range = NSRange()
         _ = text.attribute(.font, at: 2, effectiveRange: &range)
-        #expect(range == NSRange(location: 2, length: 1))
-        #expect((text.attribute(.font, at: 2, effectiveRange: nil) as? UIFont)?.pointSize == 12)
+        #expect(range == NSRange(location: 2, length: 2))
+        let styled = text.attribute(.font, at: 2, effectiveRange: nil) as? UIFont
+        #expect(styled?.fontName == Self.declared.fontName)
+        #expect(styled?.pointSize == 17)
         // "plain" untouched.
-        #expect((text.attribute(.font, at: 3, effectiveRange: nil) as? UIFont) == base)
+        #expect((text.attribute(.font, at: 4, effectiveRange: nil) as? UIFont) == base)
         // The second glyph styled; the below-range glyph and `b` untouched.
-        _ = text.attribute(.font, at: 9, effectiveRange: &range)
-        #expect(range == NSRange(location: 9, length: 1))
-        #expect((text.attribute(.font, at: 10, effectiveRange: nil) as? UIFont) == base)
-        #expect((text.attribute(.font, at: 11, effectiveRange: nil) as? UIFont) == base)
+        _ = text.attribute(.font, at: 10, effectiveRange: &range)
+        #expect(range == NSRange(location: 10, length: 2))
+        #expect((text.attribute(.font, at: 12, effectiveRange: nil) as? UIFont) == base)
+        #expect((text.attribute(.font, at: 14, effectiveRange: nil) as? UIFont) == base)
     }
 
     @MainActor
@@ -110,7 +118,7 @@ struct FontAssetsTests {
     @Test func nonAdjacentGlyphsGetTheirOwnRuns() {
         let assets = FontAssets.shared
         let base = UIFont.systemFont(ofSize: 14)
-        assets.setInstalledForTesting([(0xF1900...0xF19BF, UIFont.systemFont(ofSize: 11))])
+        assets.setInstalledForTesting([(0xF1900...0xF19BF, Self.declared)])
         defer { assets.clear() }
 
         let text = NSMutableAttributedString(
@@ -121,9 +129,72 @@ struct FontAssetsTests {
         // Glyph, plain space, glyph: the space is outside every covered
         // codepoint, so each glyph lands in a run of its own.
         _ = text.attribute(.font, at: 0, effectiveRange: &range)
-        #expect(range == NSRange(location: 0, length: 1))
-        #expect((text.attribute(.font, at: 1, effectiveRange: nil) as? UIFont) == base)
-        _ = text.attribute(.font, at: 2, effectiveRange: &range)
-        #expect(range == NSRange(location: 2, length: 1))
+        #expect(range == NSRange(location: 0, length: 2))
+        #expect((text.attribute(.font, at: 2, effectiveRange: nil) as? UIFont) == base)
+        _ = text.attribute(.font, at: 3, effectiveRange: &range)
+        #expect(range == NSRange(location: 3, length: 2))
+    }
+
+    /// Characters of several scalars before a glyph must not shift its run.
+    @MainActor
+    @Test func multiScalarCharactersDoNotShiftTheRun() {
+        let assets = FontAssets.shared
+        assets.setInstalledForTesting([(0xF1900...0xF19BF, Self.declared)])
+        defer { assets.clear() }
+
+        let before = "e\u{301}\r\n👩‍👩‍👧🇫🇷"
+        let runs = assets.runs(in: before + Self.covered + Self.covered + "b")
+        #expect(runs.map(\.range) == [NSRange(location: before.utf16.count, length: 4)])
+    }
+
+    /// Table cells go through SwiftUI's `Text`; styling the glyph must leave
+    /// the cell's other attributes alone.
+    @MainActor
+    @Test func tableTextKeepsItsOtherStyling() throws {
+        let assets = FontAssets.shared
+        assets.setInstalledForTesting([(0xF1900...0xF19BF, Self.declared)])
+        defer { assets.clear() }
+
+        let text = MarkdownBlocksView.inline("`code` [x](https://example.com) \(Self.covered)", style: .subheadline)
+        let code = try #require(text.runs.first { $0.inlinePresentationIntent?.contains(.code) == true })
+        #expect(code.swiftUI.foregroundColor != nil)
+        #expect(text.runs.contains { $0.link != nil })
+        let glyph = try #require(text.runs.first { String(text[$0.range].characters) == Self.covered })
+        #expect(glyph.swiftUI.font != nil)
+    }
+
+    // ─── Installing ──────────────────────────────────────────────────────────
+
+    /// A font macOS has and iOS lacks, read from the Mac running the simulator.
+    private static let fontPath = "/System/Library/Fonts/Supplemental/Luminari.ttf"
+
+    @MainActor
+    @Test(.enabled(if: FileManager.default.isReadableFile(atPath: fontPath)))
+    func aFontInstallsAndSurvivesAReconnect() async throws {
+        let assets = FontAssets()
+        let data = try Data(contentsOf: URL(fileURLWithPath: Self.fontPath))
+        var fetches = 0
+        func sync(size: Int, sha256: String?) async {
+            let declaration = FontDeclaration(
+                family: "Luminari", uri: "file:///fonts/a.ttf", contentType: "font/ttf",
+                size: size, sha256: sha256, ranges: [0xF1900...0xF19BF]
+            )
+            await assets.sync([declaration]) { uri in
+                fetches += 1
+                return HostFile(uri: uri, data: data, contentType: "font/ttf")
+            }
+        }
+
+        await sync(size: data.count, sha256: nil)
+        #expect(assets.runs(in: Self.covered).first?.font.familyName == "Luminari")
+        // Again, now by digest: already on disk and already registered.
+        await sync(size: data.count, sha256: SHA256.hexDigest(data))
+        #expect(assets.hasDeclared)
+        #expect(fetches == 1)
+        // Not the bytes the host declared.
+        await sync(size: data.count, sha256: String(repeating: "0", count: 64))
+        #expect(!assets.hasDeclared)
+        await sync(size: data.count - 1, sha256: nil)
+        #expect(!assets.hasDeclared)
     }
 }

@@ -351,13 +351,11 @@ struct MarkdownBlocksView: View {
             parsed[run.range].foregroundColor = codeColor
             parsed[run.range].font = codeFont
         }
-        // A host-declared font, through the UIKit attribute `Text` renders
-        // (the same range rule `selectableInline` applies).
-        if FontAssets.shared.hasDeclared {
-            let styled = NSMutableAttributedString(parsed)
-            FontAssets.shared.apply(to: styled)
-            parsed = AttributedString(styled)
-        }
+        // A host-declared font, by the same range rule `selectableInline`
+        // applies.
+        FontAssets.shared.apply(
+            to: &parsed, size: UIFont.preferredFont(forTextStyle: style).pointSize
+        )
         return parsed
     }
 

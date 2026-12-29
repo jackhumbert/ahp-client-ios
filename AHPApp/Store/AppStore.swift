@@ -417,10 +417,9 @@ final class AppStore {
         return HostFile(uri: uri, data: data, contentType: result.contentType)
     }
 
-    /// Read the host's own font declaration and hand it to `FontAssets`.
-    private func syncDeclaredFonts() async {
-        let meta = await connection.initializeMeta()
-        let declarations = FontDeclarationParser.parse(metaValue: meta?["ahp-py/fonts"])
+    /// Hand the host's font declaration to `FontAssets`.
+    private func syncDeclaredFonts(_ meta: [String: AnyCodable]?) async {
+        let declarations = FontDeclarationParser.parse(metaValue: meta?["ahp-py/fonts"]?.value)
         guard !declarations.isEmpty else {
             FontAssets.shared.clear()
             return
@@ -482,6 +481,7 @@ final class AppStore {
     private var sessionReducer_ = AHPSessionReducer()
     private var activeConnectTask: Task<Void, Never>?
     private var activeReconnectTask: Task<Void, Never>?
+    private var fontSyncTask: Task<Void, Never>?
     private var reconnectBannerTask: Task<Void, Never>?
     private let foregroundPingTimeout: Duration
     private let activeSessionPrefetchLimit = 5
@@ -964,9 +964,11 @@ final class AppStore {
                 // The host may offer display fonts for the scripts it serves
                 // (`_meta["ahp-py/fonts"]`, ahp-py's `ext/fonts`): fetch the
                 // files, register them in-process, and let text views apply
-                // them by range. The SDK's copy of the connect result drops
-                // `_meta`, so this reads the host's answer directly.
-                await syncDeclaredFonts()
+                // them by range. In the background: a slow font must not
+                // hold up the sessions, and text on screen redraws when one
+                // arrives.
+                fontSyncTask?.cancel()
+                fontSyncTask = Task { [weak self] in await self?.syncDeclaredFonts(result.meta) }
 
                 // Apply initial snapshots — these overwrite matching resources
                 // in place rather than requiring a full clear first.
@@ -1245,6 +1247,7 @@ final class AppStore {
 
     /// Disconnect from the server.
     func disconnect() async {
+        fontSyncTask?.cancel()
         await connection.disconnect()
         sessions.removeAll()
         staleSessionURIs.removeAll()
