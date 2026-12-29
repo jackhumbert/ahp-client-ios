@@ -108,9 +108,11 @@ actor AHPConnection {
     /// Last `serverSeq` received from the server. Internal so tests can inspect it.
     var serverSeq = 0
     private var subscriptions: [String] = []
-    /// `InitializeResult._meta` from the last `initialize` reply, which the
-    /// SDK's `HostHandle` drops (recorded in `docs/deferred-upstream.md`).
-    private var handshakeMeta: [String: AnyCodable]?
+    /// `InitializeResult._meta` from the last handshake, which the SDK's
+    /// `HostHandle` drops (recorded in `docs/deferred-upstream.md`). Nil after
+    /// a `reconnect` the host accepted; set after one it refused, where the
+    /// SDK falls back to `initialize`.
+    private(set) var handshakeMeta: [String: AnyCodable]?
     private var pendingOutboundActions: [PendingOutboundAction] = []
     private(set) var state: ConnectionState = .disconnected
 
@@ -269,6 +271,7 @@ actor AHPConnection {
         guard let client = multiHostClient else { throw ConnectionError.notConnected }
 
         latestReconnectResult = nil
+        handshakeMeta = nil
         await setState(.reconnecting)
         let priorGeneration = await client.host(hostId)?.generation ?? 0
 

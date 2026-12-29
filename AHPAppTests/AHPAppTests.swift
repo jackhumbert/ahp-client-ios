@@ -9,6 +9,7 @@ import Testing
 import AgentHostProtocol
 import DevTunnelsClient
 import Foundation
+import UIKit
 @testable import AHPApp
 
 // MARK: - Reconnect State Tests
@@ -1334,6 +1335,134 @@ private actor AsyncSignal {
         isFired = true
         waiter?.resume()
         waiter = nil
+    }
+}
+
+// MARK: - Fonts across a reconnect
+
+/// A font macOS has and iOS lacks, read from the Mac running the simulator.
+private nonisolated let luminariPath = "/System/Library/Fonts/Supplemental/Luminari.ttf"
+
+/// Which reconnects say something about the host's fonts, and which leave the
+/// installed ones alone. Each store has its own `FontAssets`: every other
+/// store in this process clears the shared one when it connects.
+@MainActor
+@Suite(.enabled(if: FileManager.default.isReadableFile(atPath: luminariPath)))
+struct ReconnectFontTests {
+    private static let glyph = "\u{F1954}"
+    private static let uri = "ahp-file:///mac-a/fonts/My%20Font.ttf"
+
+    private let transport = TestWebSocketTransport()
+    private let connection: AHPConnection
+    private let fonts = FontAssets()
+    private let store: AppStore
+    private let fontData: Data
+
+    init() throws {
+        let transport = transport
+        connection = AHPConnection(clientId: "test-client") { _, _ in transport }
+        store = AppStore(connection: connection, fonts: fonts)
+        fontData = try Data(contentsOf: URL(fileURLWithPath: luminariPath))
+        let server = ServerConfiguration(name: "Test", host: "example.test")
+        store.servers = [server]
+        store.selectedServerId = server.id
+    }
+
+    /// No digest, so the file is fetched rather than found on disk.
+    private var meta: [String: AnyCodable] {
+        ["ahp-py/fonts": AnyCodable([[
+            "family": "Luminari", "uri": Self.uri, "contentType": "font/ttf",
+            "size": fontData.count, "ranges": ["U+F1900-U+F19BF"],
+        ] as [String: Any]])]
+    }
+
+    private func rootSnapshot(meta: [String: AnyCodable]?) -> ReconnectResult {
+        var root = RootState(agents: [])
+        root.meta = meta
+        return .snapshot(ReconnectSnapshotResult(
+            type: .snapshot,
+            snapshots: [Snapshot(resource: "ahp-root://", state: .root(root), fromSeq: 20)]
+        ))
+    }
+
+    /// Connects to a host with no fonts, then starts a reconnect and returns
+    /// its request.
+    private func connectThenReconnect(installed: Bool) async throws -> (Task<Void, Never>, Int) {
+        try await connectStore(store, over: transport, summaries: [])
+        await store.fontSyncTask?.value
+        if installed {
+            fonts.setInstalledForTesting([(0xF1900...0xF19BF, UIFont(name: "Courier", size: 12)!)])
+        }
+        let task = Task { await store.reconnect(debugTrigger: "test") }
+        let request = try await transport.nextSentMessage(timeoutNanoseconds: 2_000_000_000)
+        #expect(request.method == "reconnect")
+        return (task, try requireRequestID(request))
+    }
+
+    /// Answers the next `count` requests, in whatever order the background font
+    /// fetch and the session list arrive; returns the URIs read.
+    private func answer(_ count: Int) async throws -> [String] {
+        var read: [String] = []
+        for _ in 0..<count {
+            let message = try await transport.nextSentMessage(timeoutNanoseconds: 2_000_000_000)
+            let id = try requireRequestID(message)
+            if message.method == "resourceRead" {
+                read.append(try decodeRequest(message, as: ResourceReadParams.self).params.uri)
+                try await transport.enqueueSuccessResponse(id: id, result: ResourceReadResult(
+                    data: fontData.base64EncodedString(), encoding: .base64, contentType: "font/ttf"
+                ))
+            } else {
+                #expect(message.method == "listSessions")
+                try await transport.enqueueSuccessResponse(id: id, result: ListSessionsResult(items: []))
+            }
+        }
+        return read
+    }
+
+    private var installedFamily: String? {
+        fonts.runs(in: Self.glyph).first?.font.familyName
+    }
+
+    @Test func aRootSnapshotWithFontsInstallsThem() async throws {
+        let (task, id) = try await connectThenReconnect(installed: false)
+        try await transport.enqueueSuccessResponse(id: id, result: rootSnapshot(meta: meta))
+        // The gateway's URI, exactly as sent.
+        #expect(try await answer(2) == [Self.uri])
+        await task.value
+        await store.fontSyncTask?.value
+        #expect(installedFamily == "Luminari")
+        await connection.disconnect()
+    }
+
+    @Test(arguments: [true, false])
+    func aReconnectThatSaysNothingKeepsTheInstalledFonts(snapshot: Bool) async throws {
+        let (task, id) = try await connectThenReconnect(installed: true)
+        let result = snapshot
+            ? rootSnapshot(meta: ["ahp-gateway/nodes": AnyCodable([Any]())])
+            : .replay(ReconnectReplayResult(type: .replay, actions: [], missing: []))
+        try await transport.enqueueSuccessResponse(id: id, result: result)
+        #expect(try await answer(1).isEmpty)
+        await task.value
+        await store.fontSyncTask?.value
+        #expect(installedFamily == "Courier")
+        await connection.disconnect()
+    }
+
+    @Test func aRefusedReconnectReadsTheFreshHandshake() async throws {
+        let (task, id) = try await connectThenReconnect(installed: false)
+        await transport.enqueueIncoming(Data(
+            #"{"jsonrpc":"2.0","id":\#(id),"error":{"code":-32602,"message":"unknown client"}}"#.utf8
+        ))
+        let initialize = try await transport.nextSentMessage(timeoutNanoseconds: 2_000_000_000)
+        #expect(initialize.method == "initialize")
+        var result = makeInitializeResult(serverSeq: 1)
+        result.meta = meta
+        try await transport.enqueueSuccessResponse(id: try requireRequestID(initialize), result: result)
+        #expect(try await answer(2) == [Self.uri])
+        await task.value
+        await store.fontSyncTask?.value
+        #expect(installedFamily == "Luminari")
+        await connection.disconnect()
     }
 }
 

@@ -39,6 +39,9 @@ struct FontDeclaration: Equatable {
 }
 
 enum FontDeclarationParser {
+    /// Where a host puts its declarations: the `initialize` result's `_meta`,
+    /// and in a gateway's case the root state's too.
+    static let metaKey = "ahp-py/fonts"
     static let allowedContentTypes: Set<String> = ["font/otf", "font/ttf", "font/collection"]
     static let maxBytes = 4 * 1024 * 1024
 

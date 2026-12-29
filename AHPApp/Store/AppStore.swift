@@ -417,15 +417,40 @@ final class AppStore {
         return HostFile(uri: uri, data: data, contentType: result.contentType)
     }
 
+    /// Fetch and install the fonts `meta` declares, in place of any sync still
+    /// running. In the background: a slow font must not hold up the sessions,
+    /// and text on screen redraws when one arrives.
+    private func startFontSync(_ meta: [String: AnyCodable]?) {
+        fontSyncTask?.cancel()
+        fontSyncTask = Task { [weak self] in await self?.syncDeclaredFonts(meta) }
+    }
+
+    /// Sync fonts after a reconnect, if it said anything about them. A gateway
+    /// lists its machines' fonts in the root snapshot, which is how one that was
+    /// offline at connect time brings its own; a host that refused the
+    /// `reconnect` was initialized afresh. A replay, or a bare host's root,
+    /// says nothing, and leaves the installed fonts alone.
+    private func syncFonts(afterReconnect result: ReconnectResult) async {
+        var sources = [await connection.handshakeMeta]
+        if case .snapshot(let snapshots) = result {
+            for case .root(let root) in snapshots.snapshots.map(\.state) {
+                sources.append(root.meta)
+            }
+        }
+        if let meta = sources.compactMap({ $0 }).first(where: { $0[FontDeclarationParser.metaKey] != nil }) {
+            startFontSync(meta)
+        }
+    }
+
     /// Hand the host's font declaration to `FontAssets`.
     private func syncDeclaredFonts(_ meta: [String: AnyCodable]?) async {
-        let declarations = FontDeclarationParser.parse(metaValue: meta?["ahp-py/fonts"]?.value)
+        let declarations = FontDeclarationParser.parse(metaValue: meta?[FontDeclarationParser.metaKey]?.value)
         guard !declarations.isEmpty else {
-            FontAssets.shared.clear()
+            fonts.clear()
             return
         }
         print("[AHP] host declares \(declarations.count) font(s): \(declarations.map(\.family).joined(separator: ", "))")
-        await FontAssets.shared.sync(declarations) { uri in
+        await fonts.sync(declarations) { uri in
             try await self.readFile(uri)
         }
     }
@@ -481,7 +506,9 @@ final class AppStore {
     private var sessionReducer_ = AHPSessionReducer()
     private var activeConnectTask: Task<Void, Never>?
     private var activeReconnectTask: Task<Void, Never>?
-    private var fontSyncTask: Task<Void, Never>?
+    /// Readable so tests can wait for it.
+    private(set) var fontSyncTask: Task<Void, Never>?
+    private let fonts: FontAssets
     private var reconnectBannerTask: Task<Void, Never>?
     private let foregroundPingTimeout: Duration
     private let activeSessionPrefetchLimit = 5
@@ -492,8 +519,10 @@ final class AppStore {
         connection: AHPConnection = AHPConnection(),
         currentDateProvider: @escaping () -> Date = Date.init,
         reconnectBannerDelayNanoseconds: UInt64 = 700_000_000,
-        foregroundPingTimeout: Duration = .seconds(3)
+        foregroundPingTimeout: Duration = .seconds(3),
+        fonts: FontAssets? = nil
     ) {
+        self.fonts = fonts ?? .shared
         let conn = connection
         self.connection = conn
         self.currentDateProvider = currentDateProvider
@@ -964,11 +993,8 @@ final class AppStore {
                 // The host may offer display fonts for the scripts it serves
                 // (`_meta["ahp-py/fonts"]`, ahp-py's `ext/fonts`): fetch the
                 // files, register them in-process, and let text views apply
-                // them by range. In the background: a slow font must not
-                // hold up the sessions, and text on screen redraws when one
-                // arrives.
-                fontSyncTask?.cancel()
-                fontSyncTask = Task { [weak self] in await self?.syncDeclaredFonts(result.meta) }
+                // them by range.
+                startFontSync(result.meta)
 
                 // Apply initial snapshots — these overwrite matching resources
                 // in place rather than requiring a full clear first.
@@ -1137,6 +1163,7 @@ final class AppStore {
                 errorMessage = nil
                 let result = try await connection.reconnect(to: url, headers: headers)
                 applyReconnectResult(result)
+                await syncFonts(afterReconnect: result)
                 setConnectionStage(refreshSummaries ? .loadingSessions : .idle)
                 recordSuccessfulReconnect()
                 // Re-push the token after reconnect in case the server lost

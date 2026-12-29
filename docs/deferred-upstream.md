@@ -119,8 +119,9 @@ to see it, which is exactly what the `_meta` contract exists to avoid.
 This app works around it by reading `_meta` from the `initialize` reply as it
 passes through the app's transport wrapper (`OpenReportingTransport` in
 `AHPConnection.swift`). Asking again with a second `initialize` is not an
-option: ahp-gateway answers it "already initialized". (Separately, ahp-gateway
-does not pass its hosts' fonts on, so fonts work only on a direct connection.)
+option: ahp-gateway answers it "already initialized". ahp-gateway also puts its
+hosts' fonts in the root snapshot's `_meta`, since a `reconnect` result has none
+of its own; the app reads both (`AppStore.syncFonts(afterReconnect:)`).
 
 **Suggested fix upstream:** add `meta: [String: AnyCodable]?` to `HostHandle`
 and copy `init1.meta` into it in `HostRuntime` beside the typed fields.
