@@ -119,7 +119,11 @@ struct SidebarView: View {
 
     /// Every session the filter and search let through, delegated ones included.
     private var matchingSummaries: [SessionSummary] {
-        var summaries = store.sessionSummaries
+        matchingSummaries(archived: filter.archived)
+    }
+
+    private func matchingSummaries(archived: Bool) -> [SessionSummary] {
+        var summaries = AppStore.sessions(store.sessionSummaries, archived: archived)
         if filter.isActive {
             let machines = store.machines
             summaries = summaries.filter { filter.matches($0, machines: machines) }
@@ -180,7 +184,8 @@ struct SidebarView: View {
                 return lhsTime > rhsTime
             }
             .map { group, sessions in
-                let hasMore = sessions.count > Self.maxSessionsPerFolder
+                // The page behind "Show More" has no archived sessions.
+                let hasMore = !filter.archived && sessions.count > Self.maxSessionsPerFolder
                 let truncated = hasMore ? Array(sessions.prefix(Self.maxSessionsPerFolder)) : sessions
                 return (group, truncated, hasMore)
             }
@@ -241,6 +246,10 @@ struct SidebarView: View {
                                 folderSection(group: group, sessions: sessions, hasMore: hasMore)
                             }
                         }
+                    }
+
+                    if !searchText.isEmpty, !filter.archived {
+                        archivedMatches
                     }
                 }
                 .listStyle(.plain)
@@ -502,10 +511,13 @@ struct SidebarView: View {
     @ViewBuilder
     private var emptyState: some View {
         if !searchText.isEmpty {
-            ContentUnavailableView.search(text: searchText)
+            // `archivedMatches` speaks for a search that found only those.
+            if filter.archived || matchingSummaries(archived: true).isEmpty {
+                ContentUnavailableView.search(text: searchText)
+            }
         } else if filter.isActive && !store.sessionSummaries.isEmpty {
             VStack(spacing: 12) {
-                Text("No sessions match this filter")
+                Text(filter == SessionFilter(archived: true) ? "No archived sessions" : "No sessions match this filter")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Button("Show All") { clearFilter() }
@@ -516,6 +528,25 @@ struct SidebarView: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+        }
+    }
+
+    /// Leads on to archived sessions a search also found.
+    @ViewBuilder
+    private var archivedMatches: some View {
+        let count = matchingSummaries(archived: true).count
+        if count > 0 {
+            Button {
+                withAnimation(.snappy) { filter.archived = true }
+            } label: {
+                Label(count == 1 ? "1 archived match" : "\(count) archived matches", systemImage: "archivebox")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -532,6 +563,11 @@ struct SidebarView: View {
         let agents = filter.agents(from: store.agents, machines: machines)
         let summaries = store.sessionSummaries
         return Menu {
+            Section("Show") {
+                filterOption("Active", isSelected: !filter.archived) { filter.archived = false }
+                filterOption("Archived", isSelected: filter.archived) { filter.archived = true }
+            }
+
             if store.hasSeveralMachines {
                 Section("Machine") {
                     filterOption("All Machines", isSelected: filter.machineID == nil) {
@@ -606,6 +642,9 @@ struct SidebarView: View {
     /// short list never looks like missing sessions.
     private var filterChips: some View {
         HStack(spacing: 8) {
+            if filter.archived {
+                filterChip("Archived") { filter.archived = false }
+            }
             if let id = filter.machineID {
                 filterChip(store.machines.first { $0.id == id }?.label ?? id) {
                     filter.select(machine: nil)
@@ -867,7 +906,8 @@ struct SessionSectionHeaderStyle: ViewModifier {
     }
 }
 
-/// A `SessionRow` that opens its session, with Delete on a swipe or long press.
+/// A `SessionRow` that opens its session, with Archive and Delete on a swipe,
+/// and those and Rename on a long press.
 struct SessionListButton: View {
     @Environment(AppStore.self) private var store
     let row: SessionTreeRow
@@ -875,7 +915,11 @@ struct SessionListButton: View {
     let agentName: String
     @Binding var navigationPath: [String]
 
+    @State private var renaming = false
+    @State private var confirmingArchive = false
+
     private var uri: String { row.summary.resource }
+    private var isArchived: Bool { row.summary.status.contains(.isArchived) }
 
     var body: some View {
         Button {
@@ -891,8 +935,34 @@ struct SessionListButton: View {
         .listRowInsets(SessionRow.listInsets)
         // Separators start at the title, like Mail's, not under the dot.
         .alignmentGuide(.listRowSeparatorLeading) { _ in row.inset + SessionRow.titleInset }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) { deleteButton }
-        .contextMenu { deleteButton }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            deleteButton
+            archiveButton.tint(.indigo)
+        }
+        .contextMenu {
+            Button("Rename…", systemImage: "pencil") { renaming = true }
+                .disabled(store.connectionState != .connected)
+            archiveButton
+            deleteButton
+        }
+        .renameSession(row.summary, isPresented: $renaming)
+        .confirmArchiving(isPresented: $confirmingArchive) { archive(true) }
+    }
+
+    private var archiveButton: some View {
+        Button(isArchived ? "Unarchive" : "Archive",
+               systemImage: isArchived ? "tray.and.arrow.up" : "archivebox") {
+            if !isArchived, row.summary.status.isWorking {
+                confirmingArchive = true
+            } else {
+                archive(!isArchived)
+            }
+        }
+        .disabled(store.connectionState != .connected)
+    }
+
+    private func archive(_ archived: Bool) {
+        Task { await store.setArchived(archived, uri: uri) }
     }
 
     private var deleteButton: some View {

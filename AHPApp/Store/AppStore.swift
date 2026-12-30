@@ -157,6 +157,11 @@ final class AppStore {
 
     /// Sessions subscribed in the background because they are currently active.
     private var autoPrefetchedSessionURIs: Set<String> = []
+    /// Changes sent to sessions that are followed only to hear the answer,
+    /// by session, still unanswered. See ``changeSession(uri:_:)``.
+    private var answersAwaited: [String: Int] = [:]
+    var answersAwaitedForTesting: Int { answersAwaited.count }
+    var clientIdForTesting: String { connection.clientId }
 
     /// Sessions (or root) whose agent rejected our last request with
     /// `AuthRequired` (-32007). Surfaced inline in the chat view rather than as
@@ -344,12 +349,6 @@ final class AppStore {
         Self.delegatedSessions(forToolCall: id, inChat: chat, in: sessionSummaries)
     }
 
-    /// Summaries to list at the top level: a delegated session whose parent is
-    /// listed is shown under that parent instead. Orphans stay.
-    var topLevelSessionSummaries: [SessionSummary] {
-        Self.topLevel(sessionSummaries)
-    }
-
     static func delegatedSessions(
         of parentURI: String, in summaries: [SessionSummary]
     ) -> [SessionSummary] {
@@ -367,12 +366,40 @@ final class AppStore {
         .sorted { $0.modifiedAt > $1.modifiedAt }
     }
 
+    /// Those of `summaries` to list at the top level: a delegated session whose
+    /// parent is listed is shown under that parent instead. Orphans stay.
     static func topLevel(_ summaries: [SessionSummary]) -> [SessionSummary] {
         let listed = Set(summaries.map(\.resource))
         return summaries.filter { summary in
             guard let parent = DelegationOrigin(summary.origin)?.session else { return true }
             return !listed.contains(parent)
         }
+    }
+
+    /// The sessions of `summaries` that are filed away, or those that are not.
+    /// A delegated session goes where its parent is, so archiving a session
+    /// never moves its helpers to the top of the list.
+    static func sessions(_ summaries: [SessionSummary], archived: Bool) -> [SessionSummary] {
+        let byURI = Dictionary(summaries.map { ($0.resource, $0) }, uniquingKeysWith: { first, _ in first })
+        return summaries.filter { summary in
+            var seen: Set<String> = []
+            var next: SessionSummary? = summary
+            while let current = next, seen.insert(current.resource).inserted {
+                if current.status.contains(.isArchived) { return archived }
+                next = DelegationOrigin(current.origin).flatMap { byURI[$0.session] }
+            }
+            return !archived
+        }
+    }
+
+    /// The session to show once the selected one is gone: the latest active one.
+    private var nextSessionURI: String? {
+        Self.sessions(sessionSummaries, archived: false).first?.resource
+    }
+
+    /// Whether `uri` itself is filed away.
+    func isArchived(_ uri: String) -> Bool {
+        sessionSummariesCache[uri]?.status.contains(.isArchived) == true
     }
 
     /// Available agents from root state.
@@ -1069,7 +1096,7 @@ final class AppStore {
 
                 // If the selected session was pruned, fall back gracefully.
                 if let selected = selectedSessionURI, sessions[selected] == nil {
-                    selectedSessionURI = sessionSummaries.first?.resource
+                    selectedSessionURI = nextSessionURI
                 }
 
                 if let selected = selectedSessionURI,
@@ -1302,6 +1329,7 @@ final class AppStore {
         syncingSessionURIs.removeAll()
         retainedSessionURIs.removeAll()
         autoPrefetchedSessionURIs.removeAll()
+        answersAwaited.removeAll()
         sessionSummariesCache.removeAll()
         sessionsRequiringAuth.removeAll()
         authRequiredResources.removeAll()
@@ -1395,10 +1423,59 @@ final class AppStore {
             authRequiredResources.removeValue(forKey: uri)
             authenticatingSessions.remove(uri)
             if selectedSessionURI == uri {
-                selectedSessionURI = sessionSummaries.first?.resource
+                selectedSessionURI = nextSessionURI
             }
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Give a session a new title. A blank one, or the one it has, does nothing.
+    func renameSession(uri: String, to title: String) async {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title != sessionSummaries.first(where: { $0.resource == uri })?.title else { return }
+        await changeSession(uri: uri, .sessionTitleChanged(SessionTitleChangedAction(
+            type: .sessionTitleChanged, title: title
+        )))
+    }
+
+    /// File a session away, or bring it back.
+    func setArchived(_ archived: Bool, uri: String) async {
+        await changeSession(uri: uri, .sessionIsArchivedChanged(SessionIsArchivedChangedAction(
+            type: .sessionIsArchivedChanged, isArchived: archived
+        )))
+    }
+
+    /// Send a change to a session, open here or not. The list changes when the
+    /// host says so, not before.
+    ///
+    /// A host answers an action on its channel, a refusal included, so a
+    /// session that is only in the list is followed until the answer is in.
+    private func changeSession(uri: String, _ action: StateAction) async {
+        do {
+            if sessions[uri] == nil {
+                // Once: subscribing again gives a new snapshot, and an answer
+                // on its way can end up in that instead of arriving.
+                if answersAwaited[uri] == nil {
+                    _ = try await connection.subscribe(resource: uri)
+                }
+                answersAwaited[uri, default: 0] += 1
+            }
+            try await connection.dispatchAction(action, channel: uri)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Stop following a session once all its answers are in, unless it was
+    /// opened or prefetched meanwhile.
+    private func answerArrived(from uri: String) {
+        guard let waiting = answersAwaited[uri] else { return }
+        answersAwaited[uri] = waiting > 1 ? waiting - 1 : nil
+        guard waiting == 1, sessions[uri] == nil, !syncingSessionURIs.contains(uri),
+              !retainedSessionURIs.contains(uri), !autoPrefetchedSessionURIs.contains(uri) else { return }
+        Task { @MainActor [weak self] in
+            try? await self?.connection.unsubscribe(resource: uri)
         }
     }
 
@@ -1456,6 +1533,8 @@ final class AppStore {
     ) async {
         guard let uri = selectedSessionURI, let chatURI = currentChatURI,
               !isCurrentChatReadOnly else { return }
+        // Its agent would work, and ask, where nobody is looking.
+        if isArchived(uri) { await setArchived(false, uri: uri) }
         let modelSelection = selectedModelIds[uri].map { ModelSelection(id: $0) }
         let message = Message(
             text: text,
@@ -1814,6 +1893,10 @@ final class AppStore {
         let channel = envelope.channel
         print("[AHP] Received action: \(action), serverSeq: \(envelope.serverSeq), channel: \(channel)")
 
+        if envelope.origin?.clientId == connection.clientId {
+            answerArrived(from: channel)
+        }
+
         // A rejected action changed nothing on the host, so it changes nothing
         // here either (upstream fixed its state mirrors the same way, #586).
         // An action of ours that was refused says why.
@@ -1849,13 +1932,32 @@ final class AppStore {
             changesets[channel] = changesetReducer(state: state, action: action)
             return
         }
+        applyToSummary(action, uri: channel)
         if sessions[channel] != nil {
             staleSessionURIs.remove(channel)
             syncingSessionURIs.remove(channel)
             applySessionAction(action, sessionURI: channel)
             return
         }
+        if sessionSummariesCache[channel] != nil { return }
         print("[AHP] WARNING: action on unknown channel \(channel), dropping: \(action)")
+    }
+
+    /// Titles and the archived flag also live in the list, which hosts update
+    /// with a notification of its own; this does not wait for that one.
+    private func applyToSummary(_ action: StateAction, uri: String) {
+        switch action {
+        case .sessionTitleChanged(let change):
+            sessionSummariesCache[uri]?.title = change.title
+        case .sessionIsArchivedChanged(let change):
+            if change.isArchived {
+                sessionSummariesCache[uri]?.status.insert(.isArchived)
+            } else {
+                sessionSummariesCache[uri]?.status.remove(.isArchived)
+            }
+        default:
+            break
+        }
     }
 
     private func applySessionAction(_ action: StateAction, sessionURI: String) {
@@ -1954,7 +2056,7 @@ final class AppStore {
         }
     }
 
-    private func handleNotification(_ notification: AHPNotification) {
+    func handleNotification(_ notification: AHPNotification) {
         switch notification {
         case .sessionAdded(let note):
             // Track the new session in the summary cache so it appears in the
@@ -1974,7 +2076,7 @@ final class AppStore {
             autoPrefetchedSessionURIs.remove(note.session)
             sessionSummariesCache.removeValue(forKey: note.session)
             if selectedSessionURI == note.session {
-                selectedSessionURI = sessionSummaries.first?.resource
+                selectedSessionURI = nextSessionURI
             }
             Task { @MainActor [weak self] in
                 await self?.reconcileActiveSessionPrefetch()

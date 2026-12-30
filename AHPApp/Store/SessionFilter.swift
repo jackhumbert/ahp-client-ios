@@ -1,16 +1,20 @@
 import AgentHostProtocol
 import Foundation
 
-/// What the session list is narrowed to, from its filter menu. The two parts
+/// What the session list is narrowed to, from its filter menu. The parts
 /// combine: a machine and an agent together show that agent's sessions there.
 struct SessionFilter: Equatable {
     /// A machine behind a gateway (`Machine.id`); nil shows every machine.
     var machineID: String?
     /// An agent's provider id; nil shows every agent.
     var provider: String?
+    /// Lists the archived sessions in place of the others. Which those are
+    /// depends on their parents too: ``AppStore/sessions(_:archived:)``.
+    var archived = false
 
-    var isActive: Bool { machineID != nil || provider != nil }
+    var isActive: Bool { machineID != nil || provider != nil || archived }
 
+    /// Whether the machine and agent let `summary` through.
     func matches(_ summary: SessionSummary, machines: [Machine]) -> Bool {
         if let provider, summary.provider != provider { return false }
         if let machineID, Machine.of(summary.workingDirectory, in: machines)?.id != machineID { return false }

@@ -154,6 +154,11 @@ Before blaming the app for something missing on screen, look at the wire:
   the same agent is behind a gateway that advertises no triggers.
   `AHPAppTests/CompletionsLiveTests.swift` runs against both when given
   `TEST_RUNNER_AHP_LIVE_COMPLETION_HOSTS=127.0.0.1:4399,127.0.0.1:4396`.
+- **Renaming and archiving**: any host will do.
+  `AHPAppTests/SessionActionsLiveTests.swift` runs against
+  `python -m ahp_host --port 4399` and, with `scripts/fake_bash_host.py` and
+  `scripts/local_gateway.py` running too, the same host behind a gateway, when
+  given `TEST_RUNNER_AHP_LIVE_SESSION_HOSTS=127.0.0.1:4399,127.0.0.1:4396`.
 - **Automations**: `scripts/automation_host.py` serves the echo agent on
   `127.0.0.1:4399` with every automation capability and an in-memory store.
   `AHPAppTests/AutomationsLiveTests.swift` drives the store against it when

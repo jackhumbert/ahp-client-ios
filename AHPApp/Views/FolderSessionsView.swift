@@ -12,9 +12,14 @@ struct FolderSessionsView: View {
         return folderPath.split(separator: "/").last.map(String.init) ?? folderPath
     }
 
+    /// Every session not archived.
+    private var active: [SessionSummary] {
+        AppStore.sessions(store.sessionSummaries, archived: false)
+    }
+
     /// Top-level sessions of this folder; delegated ones nest under their parent.
     private var sessions: [SessionSummary] {
-        store.topLevelSessionSummaries.filter { summary in
+        AppStore.topLevel(active).filter { summary in
             let wd = summary.workingDirectory ?? ""
             if folderPath.isEmpty {
                 return wd.isEmpty
@@ -49,7 +54,7 @@ struct FolderSessionsView: View {
                 ForEach(groupedByTime, id: \.group) { group, sessions in
                     Section {
                         ForEach(sessions, id: \.resource) { summary in
-                            ForEach(SessionTreeRow.rows(for: summary, in: store.sessionSummaries)) { row in
+                            ForEach(SessionTreeRow.rows(for: summary, in: active)) { row in
                                 SessionListButton(
                                     row: row,
                                     showFolder: false,

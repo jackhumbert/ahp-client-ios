@@ -22,6 +22,9 @@ struct ChatView: View {
     @State private var sharing = false
     @State private var scheduling = false
     @State private var summarizing = false
+    @State private var renaming = false
+    @State private var confirmingArchive = false
+    @Environment(\.dismiss) private var dismiss
     /// A file a link in a reply points at, open in a sheet.
     @State private var openedFile: FileLink?
     /// Currently presented input request in the modal sheet.
@@ -360,6 +363,22 @@ struct ChatView: View {
                         }
                         .disabled(store.connectionState != .connected)
                     }
+                    if let summary = currentSummary {
+                        let isArchived = summary.status.contains(.isArchived)
+                        Button("Rename…", systemImage: "pencil") { renaming = true }
+                            .disabled(store.connectionState != .connected)
+                        Button(isArchived ? "Unarchive" : "Archive",
+                               systemImage: isArchived ? "tray.and.arrow.up" : "archivebox") {
+                            if isArchived {
+                                Task { await store.setArchived(false, uri: summary.resource) }
+                            } else if summary.status.isWorking {
+                                confirmingArchive = true
+                            } else {
+                                archive(summary.resource)
+                            }
+                        }
+                        .disabled(store.connectionState != .connected)
+                    }
                     Button("Reconnect", systemImage: "arrow.trianglehead.2.clockwise") {
                         Task { await store.reconnect() }
                     }
@@ -385,6 +404,10 @@ struct ChatView: View {
         .environment(\.quoteReply) { selection in
             inputText = QuoteReply.draft(inputText, quoting: selection)
             inputFocused = true
+        }
+        .renameSession(currentSummary, isPresented: $renaming)
+        .confirmArchiving(isPresented: $confirmingArchive) {
+            if let uri = store.selectedSessionURI { archive(uri) }
         }
         .sheet(isPresented: $summarizing) {
             ChatSummaryView()
@@ -448,6 +471,16 @@ struct ChatView: View {
 
     private var sharingState: SessionSharing? {
         store.selectedSessionURI.flatMap { store.sessionSharing[$0] }
+    }
+
+    private var currentSummary: SessionSummary? {
+        store.sessionSummaries.first { $0.resource == store.selectedSessionURI }
+    }
+
+    /// Files the session away and goes back to the list.
+    private func archive(_ uri: String) {
+        Task { await store.setArchived(true, uri: uri) }
+        dismiss()
     }
 
     private var chatTitle: String {

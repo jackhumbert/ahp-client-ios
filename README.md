@@ -29,9 +29,16 @@ As inherited from upstream, plus the session settings:
   that reopens the turn, and questions the turn had asked are marked withdrawn.
   The restart marker is an ahp-py `_meta` extension a stock host never sends
 - A compact session list: two lines a session, a dot for working or waiting on
-  you, and swipe (or long-press) to delete. The filter button groups it by date
-  or folder and, with several agents on one server, narrows it to one; what it
-  is narrowed to shows above the list, each part a tap to remove
+  you, and swipe (or long-press) to archive or delete. The filter button groups
+  it by date or folder and, with several agents on one server, narrows it to
+  one; what it is narrowed to shows above the list, each part a tap to remove
+- Rename a session (long-press it, or the chat's **⋯** menu), and archive it to
+  take it off the list without deleting it. The filter button's **Archived**
+  lists those, with **Unarchive** in the same places; a search says how many
+  archived sessions it found too. Delegated sessions go with their parent, and
+  sending a message to an archived session brings it back. Hosts may stop an
+  archived session's agent (the Claude Code host does), so the app asks first
+  when it is working
 - Several machines behind ahp-gateway (which lists them in root `_meta`):
   the filter menu lists each machine with the agents it runs and how many
   sessions are working there, and combines with an agent; sessions say where
