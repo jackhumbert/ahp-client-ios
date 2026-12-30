@@ -9,15 +9,11 @@ enum SessionGroupingMode: String, CaseIterable {
     case byTime
     case byFolder
 
-    var systemImage: String {
+    var title: String {
         switch self {
-        case .byTime: "clock"
-        case .byFolder: "folder"
+        case .byTime: "Date"
+        case .byFolder: "Folder"
         }
-    }
-
-    var toggled: SessionGroupingMode {
-        self == .byTime ? .byFolder : .byTime
     }
 }
 
@@ -78,8 +74,8 @@ struct SessionTreeRow: Identifiable {
     let depth: Int
 
     var id: String { summary.resource }
-    /// Leading space for a delegated session, smaller than a card's own padding.
-    var inset: CGFloat { CGFloat(depth) * 20 }
+    /// Leading space for a delegated session: its dot sits under its parent's title.
+    var inset: CGFloat { CGFloat(depth) * 18 }
 
     /// `root`, then the sessions it delegated to (newest first), each followed
     /// by its own. A session is listed once, whatever the origins say.
@@ -117,22 +113,15 @@ struct SidebarView: View {
     /// The host's files, browsed from its root rather than a session's folder.
     @State private var browsingFiles = false
     @AppStorage("sessionGroupingMode") private var groupingMode: SessionGroupingMode = .byTime
-    /// What the list is narrowed to, from tapping a row in the summary card:
-    /// an agent's provider id, or `machine:<id>`. Nil shows everything.
-    @State private var agentFilter: String?
-
-    private static let machinePrefix = "machine:"
+    /// What the list is narrowed to, chosen in the filter menu.
+    @State private var filter = SessionFilter()
 
     /// Every session the filter and search let through, delegated ones included.
     private var matchingSummaries: [SessionSummary] {
         var summaries = store.sessionSummaries
-        if let agentFilter {
-            if agentFilter.hasPrefix(Self.machinePrefix) {
-                let id = String(agentFilter.dropFirst(Self.machinePrefix.count))
-                summaries = summaries.filter { store.machine(of: $0)?.id == id }
-            } else {
-                summaries = summaries.filter { $0.provider == agentFilter }
-            }
+        if filter.isActive {
+            let machines = store.machines
+            summaries = summaries.filter { filter.matches($0, machines: machines) }
         }
         if searchText.isEmpty { return summaries }
         return summaries.filter {
@@ -196,14 +185,6 @@ struct SidebarView: View {
             }
     }
 
-    private var activeSessions: Int {
-        store.sessionSummaries.filter { $0.status.isWorking }.count
-    }
-
-    private var idleSessions: Int {
-        store.sessionSummaries.filter { !$0.status.isWorking }.count
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             if store.selectedServer == nil {
@@ -228,37 +209,42 @@ struct SidebarView: View {
                 }
                 .frame(maxWidth: .infinity)
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        summaryCard
+                List {
+                    if store.connectionState != .connected {
+                        ConnectionStatusRow(
+                            state: store.connectionState,
+                            stage: store.connectionStage,
+                            serverName: store.selectedServer?.name
+                        )
+                        .listRowSeparator(.hidden)
+                    }
 
-                        if filteredSummaries.isEmpty && !searchText.isEmpty {
-                            ContentUnavailableView.search(text: searchText)
-                        } else if filteredSummaries.isEmpty {
-                            VStack(spacing: 8) {
-                                Text("Start a new session to chat with your agent")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                            }
+                    if filter.isActive {
+                        filterChips
+                            .listRowSeparator(.hidden)
+                    }
+
+                    if filteredSummaries.isEmpty {
+                        emptyState
                             .frame(maxWidth: .infinity)
                             .padding(.top, 28)
-                        } else {
-                            switch groupingMode {
-                            case .byTime:
-                                ForEach(groupedByTime, id: \.group) { group, sessions in
-                                    sessionSection(title: group.title, sessions: sessions)
-                                }
-                            case .byFolder:
-                                ForEach(groupedByFolder, id: \.group) { group, sessions, hasMore in
-                                    folderSection(group: group, sessions: sessions, hasMore: hasMore)
-                                }
+                            .listRowSeparator(.hidden)
+                    } else {
+                        switch groupingMode {
+                        case .byTime:
+                            ForEach(groupedByTime, id: \.group) { group, sessions in
+                                sessionSection(title: group.title, sessions: sessions)
+                            }
+                        case .byFolder:
+                            ForEach(groupedByFolder, id: \.group) { group, sessions, hasMore in
+                                folderSection(group: group, sessions: sessions, hasMore: hasMore)
                             }
                         }
                     }
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 16)
                 }
+                .listStyle(.plain)
+                .listSectionSpacing(0)
+                .contentMargins(.top, 0, for: .scrollContent)
                 .refreshable {
                     await store.refreshSessionSummaries()
                 }
@@ -301,15 +287,8 @@ struct SidebarView: View {
                 }
             }
             ToolbarItem(placement: .navigationBarLeading) {
-                if store.selectedServer != nil && !store.sessionSummaries.isEmpty {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            groupingMode = groupingMode.toggled
-                        }
-                    } label: {
-                        Image(systemName: groupingMode.systemImage)
-                    }
-                    .accessibilityLabel(groupingMode == .byTime ? "Group by folder" : "Group by time")
+                if store.selectedServer != nil {
+                    filterMenu
                 }
             }
             ToolbarItem(placement: .principal) {
@@ -376,6 +355,8 @@ struct SidebarView: View {
                 }
             }
         }
+        // Another server has other machines and agents.
+        .onChange(of: store.selectedServerId) { filter = SessionFilter() }
         .sheet(isPresented: $showingAddServer) {
             AddServerView { server in
                 store.addServer(server)
@@ -447,29 +428,31 @@ struct SidebarView: View {
     // MARK: - Sections
 
     private func sessionSection(title: String, sessions: [SessionSummary]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
-
-            ForEach(sessions, id: \.resource) { summary in
-                ForEach(nestedRows(summary)) { row in
-                    sessionButton(for: row.summary, showModel: false)
-                        .padding(.leading, row.inset)
-                }
-            }
+        Section {
+            sessionRows(sessions)
+        } header: {
+            Text(title).modifier(SessionSectionHeaderStyle())
         }
     }
 
     private func folderSection(group: SessionFolderGroup, sessions: [SessionSummary], hasMore: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+        Section {
+            sessionRows(sessions, showFolder: false)
+
+            if hasMore {
+                NavigationLink(value: "folder:\(group.path)") {
+                    Text("Show More")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        // Lines up with the titles above, past their dots.
+                        .padding(.leading, SessionRow.titleInset)
+                }
+                .listRowInsets(SessionRow.listInsets)
+            }
+        } header: {
+            HStack(spacing: 6) {
                 Image(systemName: "folder")
-                    .foregroundStyle(.secondary)
                 Text(group.displayName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Button {
@@ -477,60 +460,170 @@ struct SidebarView: View {
                     showingNewSession = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.footnote.weight(.semibold))
+                        .frame(width: 44, height: 28, alignment: .trailing)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .buttonStyle(.borderless)
+                .disabled(store.connectionState != .connected)
+                .accessibilityLabel("New session in \(group.displayName)")
             }
+            .modifier(SessionSectionHeaderStyle())
+        }
+    }
 
-            ForEach(sessions, id: \.resource) { summary in
-                ForEach(nestedRows(summary)) { row in
-                    sessionButton(for: row.summary, showFolder: false)
-                        .padding(.leading, row.inset)
-                }
-            }
-
-            if hasMore {
-                NavigationLink(value: "folder:\(group.path)") {
-                    HStack {
-                        Text("Show More Sessions")
-                            .font(.subheadline.weight(.medium))
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 14)
-                    .modifier(SessionCardStyle())
-                }
-                .buttonStyle(.plain)
+    private func sessionRows(_ sessions: [SessionSummary], showFolder: Bool = true) -> some View {
+        ForEach(sessions, id: \.resource) { summary in
+            ForEach(nestedRows(summary)) { row in
+                SessionListButton(
+                    row: row,
+                    showFolder: showFolder,
+                    // Narrowed to one machine, naming it on every row is noise.
+                    agentName: filter.machineID == nil
+                        ? store.agentLabel(for: row.summary)
+                        : store.agentName(for: row.summary.provider),
+                    navigationPath: $navigationPath
+                )
             }
         }
     }
 
-    private func sessionButton(for summary: SessionSummary, showFolder: Bool = true, showModel: Bool = true) -> some View {
-        Button {
-            Task {
-                await store.selectSession(uri: summary.resource)
-                navigationPath = [summary.resource]
+    @ViewBuilder
+    private var emptyState: some View {
+        if !searchText.isEmpty {
+            ContentUnavailableView.search(text: searchText)
+        } else if filter.isActive && !store.sessionSummaries.isEmpty {
+            VStack(spacing: 12) {
+                Text("No sessions match this filter")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("Show All") { clearFilter() }
+                    .buttonStyle(.bordered)
+            }
+        } else {
+            Text("Start a new session to chat with your agent")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    // MARK: - Filter
+
+    private func clearFilter() {
+        withAnimation(.snappy) { filter = SessionFilter() }
+    }
+
+    /// Which sessions the list shows and how it groups them. Machines appear
+    /// when a gateway has several, agents when there is more than one.
+    private var filterMenu: some View {
+        let machines = store.machines
+        let agents = filter.agents(from: store.agents, machines: machines)
+        let summaries = store.sessionSummaries
+        return Menu {
+            if store.hasSeveralMachines {
+                Section("Machine") {
+                    filterOption("All Machines", isSelected: filter.machineID == nil) {
+                        filter.select(machine: nil)
+                    }
+                    ForEach(machines) { machine in
+                        filterOption(
+                            machine.label,
+                            detail: machineDetail(machine, in: summaries),
+                            isSelected: filter.machineID == machine.id
+                        ) {
+                            filter.select(machine: machine)
+                        }
+                    }
+                }
+            }
+
+            if agents.count > 1 || filter.provider != nil {
+                Section("Agent") {
+                    filterOption("All Agents", isSelected: filter.provider == nil) {
+                        filter.provider = nil
+                    }
+                    ForEach(agents, id: \.provider) { agent in
+                        filterOption(agent.displayName, isSelected: filter.provider == agent.provider) {
+                            filter.provider = agent.provider
+                        }
+                    }
+                }
+            }
+
+            // Not an inline Picker: in a menu that drops the section's title.
+            Section("Group By") {
+                ForEach(SessionGroupingMode.allCases, id: \.self) { mode in
+                    filterOption(mode.title, isSelected: groupingMode == mode) {
+                        groupingMode = mode
+                    }
+                }
             }
         } label: {
-            SessionRow(
-                summary: summary,
-                status: summary.status,
-                showFolder: showFolder,
-                showModel: showModel,
-                agentName: store.agentLabel(for: summary)
-            )
+            Image(systemName: "line.3.horizontal.decrease")
+                .foregroundStyle(filter.isActive ? Color.accentColor : Color.primary)
         }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("Delete", role: .destructive) {
-                Task { await store.disposeSession(uri: summary.resource) }
+        .accessibilityLabel("Filter")
+        .accessibilityValue(filter.isActive ? "On" : "Off")
+    }
+
+    /// A menu row with a checkmark, and a second line when there is a detail.
+    private func filterOption(
+        _ title: String, detail: String? = nil, isSelected: Bool, select: @escaping () -> Void
+    ) -> some View {
+        Toggle(isOn: Binding(
+            get: { isSelected },
+            set: { _ in withAnimation(.snappy) { select() } }
+        )) {
+            Text(title)
+            if let detail {
+                Text(detail)
             }
         }
+    }
+
+    /// "Offline", or the agents a machine runs and how many sessions are working.
+    private func machineDetail(_ machine: Machine, in summaries: [SessionSummary]) -> String {
+        guard machine.connected else { return "Offline" }
+        var parts = machine.agents.map { store.agentName(for: $0) }
+        let working = summaries.filter { $0.status.isWorking && store.machine(of: $0)?.id == machine.id }.count
+        if working > 0 { parts.append("\(working) working") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// What the list is narrowed to, each part removable with a tap, so a
+    /// short list never looks like missing sessions.
+    private var filterChips: some View {
+        HStack(spacing: 8) {
+            if let id = filter.machineID {
+                filterChip(store.machines.first { $0.id == id }?.label ?? id) {
+                    filter.select(machine: nil)
+                }
+            }
+            if let provider = filter.provider {
+                filterChip(store.agentName(for: provider)) { filter.provider = nil }
+            }
+        }
+    }
+
+    private func filterChip(_ title: String, remove: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.snappy) { remove() }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                    .lineLimit(1)
+                Image(systemName: "xmark")
+                    .font(.caption2.weight(.bold))
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Stop filtering by \(title)")
     }
 
     // MARK: - Server Switcher Menu
@@ -595,57 +688,6 @@ struct SidebarView: View {
         return "No Server"
     }
 
-    // MARK: - Summary Card
-
-    private var summaryCard: some View {
-        let summaries = store.sessionSummaries
-        let agents: [SummaryCardView.AgentRow]
-        if store.hasSeveralMachines {
-            // A gateway in front of several machines: a row per machine, naming
-            // the agents it runs. An agent on two machines is one agent, so
-            // per-agent rows would say nothing about where anything runs.
-            agents = store.machines.map { machine in
-                let own = summaries.filter { store.machine(of: $0)?.id == machine.id }
-                let names = machine.agents.map { store.agentName(for: $0) }
-                return SummaryCardView.AgentRow(
-                    provider: Self.machinePrefix + machine.id,
-                    name: machine.label,
-                    detail: machine.connected ? names.joined(separator: " · ") : "Offline",
-                    active: own.filter { $0.status.isWorking }.count,
-                    idle: own.filter { !$0.status.isWorking }.count
-                )
-            }
-        } else {
-            agents = store.agents.map { agent in
-                let own = summaries.filter { $0.provider == agent.provider }
-                return SummaryCardView.AgentRow(
-                    provider: agent.provider,
-                    name: agent.displayName,
-                    detail: nil,
-                    active: own.filter { $0.status.isWorking }.count,
-                    idle: own.filter { !$0.status.isWorking }.count
-                )
-            }
-        }
-        return SummaryCardView(
-            // One agent: it is what this server is. Several (a gateway in front
-            // of several machines): the server is, and each gets a row.
-            title: agents.count == 1 ? agents[0].name : (store.selectedServer?.name ?? "Agents"),
-            agents: agents,
-            selectedAgent: agentFilter,
-            activeSessions: activeSessions,
-            idleSessions: idleSessions,
-            connectionState: store.connectionState,
-            connectionStage: store.connectionStage,
-            serverName: store.selectedServer?.name,
-            onSelectAgent: { provider in
-                withAnimation(.snappy) {
-                    agentFilter = agentFilter == provider ? nil : provider
-                }
-            }
-        )
-    }
-
     // MARK: - Search placement
 
     private var searchPlacement: SearchFieldPlacement {
@@ -669,187 +711,35 @@ struct SidebarView: View {
     }
 }
 
-// MARK: - SummaryCardView
+// MARK: - ConnectionStatusRow
 
-/// Extracted as a standalone Equatable view so SwiftUI can skip re-rendering
-/// when none of the inputs change.
-struct SummaryCardView: View, Equatable {
-    struct AgentRow: Equatable {
-        let provider: String
-        let name: String
-        /// A second line: the agents a machine runs, or "Offline".
-        let detail: String?
-        let active: Int
-        let idle: Int
-    }
-
-    let title: String
-    let agents: [AgentRow]
-    let selectedAgent: String?
-    let activeSessions: Int
-    let idleSessions: Int
-    let connectionState: AHPConnection.ConnectionState
-    let connectionStage: ConnectionStage
+/// Says why the list may be stale. Shown only while there is no connection;
+/// the dot beside the server's name covers the rest.
+struct ConnectionStatusRow: View {
+    let state: AHPConnection.ConnectionState
+    let stage: ConnectionStage
     let serverName: String?
-    /// Excluded from `==`: a new closure every render must not defeat the skip.
-    var onSelectAgent: (String) -> Void = { _ in }
 
-    static func == (lhs: SummaryCardView, rhs: SummaryCardView) -> Bool {
-        lhs.title == rhs.title
-            && lhs.agents == rhs.agents
-            && lhs.selectedAgent == rhs.selectedAgent
-            && lhs.activeSessions == rhs.activeSessions
-            && lhs.idleSessions == rhs.idleSessions
-            && lhs.connectionState == rhs.connectionState
-            && lhs.connectionStage == rhs.connectionStage
-            && lhs.serverName == rhs.serverName
-    }
-
-    private var isConnected: Bool { connectionState == .connected }
-    /// A connection that still answers is only being checked or refreshed,
-    /// which is not worth a spinner here; one that is down and between
-    /// retries is still in progress.
-    private var isInProgress: Bool {
-        connectionState == .connecting || connectionState == .reconnecting
-            || (connectionState == .disconnected && connectionStage != .idle)
-    }
-
-    private var statusIcon: String {
-        if isConnected { return "bolt.fill" }
-        if isInProgress { return "bolt.horizontal.fill" }
-        return "bolt.slash.fill"
-    }
-
-    private var statusLabel: String {
-        switch connectionState {
-        case .connected: "Connected"
-        case .connecting: "Connecting…"
-        case .reconnecting: "Reconnecting…"
-        case .disconnected: "Disconnected"
-        }
-    }
-
-    private var statusStyle: AnyShapeStyle {
-        if isConnected { return AnyShapeStyle(.secondary) }
-        return AnyShapeStyle(Color.orange)
-    }
+    /// A connection that is down and between retries is still in progress.
+    private var isInProgress: Bool { state != .disconnected || stage != .idle }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title)
-                .font(.system(size: 24, weight: .bold, design: .rounded))
-
-            if agents.count > 1 {
-                agentRows
+        HStack(spacing: 6) {
+            if isInProgress {
+                ProgressView()
+                    .controlSize(.mini)
+                ConnectionStageText(
+                    stage: stage,
+                    serverName: serverName,
+                    fallback: state == .reconnecting ? "Reconnecting…" : "Connecting…"
+                )
             } else {
-                counts(active: activeSessions, idle: idleSessions)
-            }
-
-            HStack(spacing: 6) {
-                if isInProgress {
-                    ProgressView()
-                        .controlSize(.mini)
-                } else {
-                    Image(systemName: statusIcon)
-                        .font(.caption2)
-                }
-                if isInProgress {
-                    ConnectionStageText(stage: connectionStage, serverName: serverName, fallback: statusLabel)
-                        .font(.caption.weight(.medium))
-                } else {
-                    Text(statusLabel)
-                        .font(.caption.weight(.medium))
-                }
-            }
-            .foregroundStyle(statusStyle)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(24)
-        .modifier(SessionCardStyle())
-    }
-
-    /// One row per agent; tapping narrows the list to it, tapping again clears.
-    private var agentRows: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(agents, id: \.provider) { agent in
-                let isSelected = selectedAgent == agent.provider
-                Button {
-                    onSelectAgent(agent.provider)
-                } label: {
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(agent.name)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            if let detail = agent.detail {
-                                Text(detail)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 8)
-                        counts(active: agent.active, idle: agent.idle)
-                        Image(systemName: isSelected ? "line.3.horizontal.decrease.circle.fill" : "chevron.right")
-                            .font(.caption)
-                            .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
-                    }
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(isSelected ? Color.accentColor.opacity(0.12) : Color(.systemGray6).opacity(0.6))
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .accessibilityHint(isSelected ? "Shows every session" : "Shows only these sessions")
+                Image(systemName: "bolt.slash.fill")
+                Text("Disconnected")
             }
         }
-    }
-
-    private func counts(active: Int, idle: Int) -> some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(healthyGreen)
-                    .frame(width: 8, height: 8)
-                Text("\(active) active")
-                    .font(.caption.weight(.medium))
-            }
-
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(Color(.systemGray4))
-                    .frame(width: 8, height: 8)
-                Text("\(idle) idle")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-// MARK: - SessionCardStyle
-
-struct SessionCardStyle: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(colorScheme == .dark ? Color(.secondarySystemBackground) : Color.white)
-            )
-            .shadow(color: Color.black.opacity(colorScheme == .dark ? 0 : 0.05), radius: 10, y: 6)
-            .overlay(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(
-                        Color(.systemGray5).opacity(colorScheme == .dark ? 0.4 : 1),
-                        lineWidth: colorScheme == .dark ? 0.5 : 1
-                    )
-            )
+        .font(.caption.weight(.medium))
+        .foregroundStyle(.orange)
     }
 }
 
@@ -895,57 +785,47 @@ struct SessionStatusDot: View {
     }
 }
 
+/// A session in a plain `List`: two lines, no card.
 struct SessionRow: View {
     let summary: SessionSummary
-    var status: SessionStatus = .idle
     var showFolder: Bool = true
-    var showModel: Bool = true
     /// The agent's display name; the raw provider id when not given.
     var agentName: String? = nil
 
+    private static let dotSpacing: CGFloat = 10
+    /// How far a title sits from the row's leading edge: the dot and its gap.
+    static let titleInset: CGFloat = 8 + dotSpacing
+    static let listInsets = EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
+
+    private var folderName: String? {
+        guard showFolder, let wd = summary.workingDirectory, !wd.isEmpty else { return nil }
+        return wd.split(separator: "/").last.map(String.init) ?? wd
+    }
+
     var body: some View {
-        HStack(spacing: 14) {
-            SessionStatusDot(status: status)
+        HStack(spacing: Self.dotSpacing) {
+            SessionStatusDot(status: summary.status)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(summary.title.isEmpty ? "New Chat" : summary.title)
-                    .font(.body.weight(.semibold))
-                    .lineLimit(1)
-                    .foregroundStyle(.primary)
-
-                HStack(spacing: 4) {
-                    if showFolder, let wd = summary.workingDirectory, !wd.isEmpty {
-                        Image(systemName: "folder")
-                            .font(.caption)
-                        Text(wd.split(separator: "/").last.map(String.init) ?? wd)
-                            .font(.caption)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Text("·")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
-                    }
-                    Text(agentName ?? summary.provider)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(summary.title.isEmpty ? "New Chat" : summary.title)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text(relativeTime(from: summary.modifiedAt))
                         .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize()
                 }
-                .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 4) {
-                Image(systemName: "chevron.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                Text(relativeTime(from: summary.modifiedAt))
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                Text([folderName, agentName ?? summary.provider].compactMap(\.self).joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(SessionCardStyle())
+        .contentShape(Rectangle())
     }
 
     private func relativeTime(from timestamp: String) -> String {
@@ -953,14 +833,60 @@ struct SessionRow: View {
         let seconds = Int(Date().timeIntervalSince(date))
         if seconds < 60 { return "now" }
         let minutes = seconds / 60
-        if minutes < 60 { return "\(minutes)m ago" }
+        if minutes < 60 { return "\(minutes)m" }
         let hours = minutes / 60
-        if hours < 24 { return "\(hours)h ago" }
+        if hours < 24 { return "\(hours)h" }
         let days = hours / 24
-        if days == 1 { return "1d ago" }
-        if days < 7 { return "\(days)d ago" }
+        if days < 7 { return "\(days)d" }
         let weeks = days / 7
-        return "\(weeks)w ago"
+        return "\(weeks)w"
+    }
+}
+
+/// A date or folder heading in the session list.
+struct SessionSectionHeaderStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.footnote.weight(.semibold))
+            // The colour, not the `.secondary` style: a list header is already
+            // dimmed, and the style would dim it twice.
+            .foregroundStyle(Color.secondary)
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 4, trailing: 16))
+    }
+}
+
+/// A `SessionRow` that opens its session, with Delete on a swipe or long press.
+struct SessionListButton: View {
+    @Environment(AppStore.self) private var store
+    let row: SessionTreeRow
+    var showFolder: Bool = true
+    let agentName: String
+    @Binding var navigationPath: [String]
+
+    private var uri: String { row.summary.resource }
+
+    var body: some View {
+        Button {
+            Task {
+                await store.selectSession(uri: uri)
+                navigationPath = [uri]
+            }
+        } label: {
+            SessionRow(summary: row.summary, showFolder: showFolder, agentName: agentName)
+                .padding(.leading, row.inset)
+        }
+        .buttonStyle(.plain)
+        .listRowInsets(SessionRow.listInsets)
+        // Separators start at the title, like Mail's, not under the dot.
+        .alignmentGuide(.listRowSeparatorLeading) { _ in row.inset + SessionRow.titleInset }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) { deleteButton }
+        .contextMenu { deleteButton }
+    }
+
+    private var deleteButton: some View {
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            Task { await store.disposeSession(uri: uri) }
+        }
     }
 }
 

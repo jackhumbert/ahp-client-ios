@@ -37,61 +37,36 @@ struct FolderSessionsView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if sessions.isEmpty {
-                    VStack(spacing: 8) {
-                        Text("No sessions in this folder")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
+        List {
+            if sessions.isEmpty {
+                Text("No sessions in this folder")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 28)
-                } else {
-                    ForEach(groupedByTime, id: \.group) { group, sessions in
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(group.title)
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .textCase(.uppercase)
-
-                            ForEach(sessions, id: \.resource) { summary in
-                                ForEach(SessionTreeRow.rows(for: summary, in: store.sessionSummaries)) { row in
-                                    sessionButton(for: row.summary)
-                                        .padding(.leading, row.inset)
-                                }
+                    .listRowSeparator(.hidden)
+            } else {
+                ForEach(groupedByTime, id: \.group) { group, sessions in
+                    Section {
+                        ForEach(sessions, id: \.resource) { summary in
+                            ForEach(SessionTreeRow.rows(for: summary, in: store.sessionSummaries)) { row in
+                                SessionListButton(
+                                    row: row,
+                                    showFolder: false,
+                                    agentName: store.agentLabel(for: row.summary),
+                                    navigationPath: $navigationPath
+                                )
                             }
                         }
+                    } header: {
+                        Text(group.title).modifier(SessionSectionHeaderStyle())
                     }
                 }
             }
-            .padding(.vertical, 8)
-            .padding(.horizontal, 16)
         }
+        .listStyle(.plain)
+        .listSectionSpacing(0)
         .navigationTitle(displayName)
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private func sessionButton(for summary: SessionSummary) -> some View {
-        Button {
-            Task {
-                await store.selectSession(uri: summary.resource)
-                navigationPath = [summary.resource]
-            }
-        } label: {
-            SessionRow(
-                summary: summary,
-                status: summary.status,
-                showFolder: false,
-                agentName: store.agentLabel(for: summary)
-            )
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("Delete", role: .destructive) {
-                Task { await store.disposeSession(uri: summary.resource) }
-            }
-        }
     }
 }

@@ -28,10 +28,13 @@ As inherited from upstream, plus the session settings:
 - Resume a turn a host restart cut off: the reply ends with a **Resume** button
   that reopens the turn, and questions the turn had asked are marked withdrawn.
   The restart marker is an ahp-py `_meta` extension a stock host never sends
-- Several agents on one server: the session list's card shows each agent by
-  name with its own counts, and tapping one narrows the list to it
+- A compact session list: two lines a session, a dot for working or waiting on
+  you, and swipe (or long-press) to delete. The filter button groups it by date
+  or folder and, with several agents on one server, narrows it to one; what it
+  is narrowed to shows above the list, each part a tap to remove
 - Several machines behind ahp-gateway (which lists them in root `_meta`):
-  the card shows a row per machine with the agents it runs, sessions say where
+  the filter menu lists each machine with the agents it runs and how many
+  sessions are working there, and combines with an agent; sessions say where
   they run ("Claude · Studio"), the folder browser names machines, and a new
   chat picks its folder first, then offers only that machine's agents
 - Share a session behind an ahp-gateway that knows who each person is
