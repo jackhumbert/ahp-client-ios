@@ -95,16 +95,21 @@ enum TokiPona {
     /// `text` as SSML, with a pronunciation on each toki pona word; anything
     /// else in it is left to the voice.
     ///
-    /// A voice runs words together (`kili li lon` came out as one word), so
-    /// each space is a short break. Punctuation makes its own pause. The rate
-    /// is a little under the voice's own, which clips two-syllable words.
+    /// A voice runs words together (`kili li lon` came out as one word), so a
+    /// space is a short break, except before `p`, `t` and `k`, which close the
+    /// mouth and so part the words already. No more breaks than needed: the
+    /// voice also draws out the words around each, which breaks up the flow,
+    /// and 30 ms is as short as it makes one. Punctuation makes its own pause.
+    /// The rate is a little under the voice's own, which clips two-syllable
+    /// words.
     static func ssml(_ text: String) -> String {
         var body = ""
         var end = text.startIndex
         for word in text.matches(of: /\p{L}+/) {
             let between = text[end..<word.range.lowerBound]
             if end > text.startIndex, between.allSatisfy(\.isWhitespace) {
-                body += #"<break time="60ms"/>"#
+                let stops = word.output.first.map { "ptkPTK".contains($0) } == true
+                body += stops ? " " : #"<break time="30ms"/>"#
             } else {
                 body += escaped(between)
             }

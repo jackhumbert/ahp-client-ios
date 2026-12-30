@@ -50,9 +50,9 @@ struct SpokenPhraseTests {
     }
 
     @Test func tokiPonaIsSpokenWordByWord() {
-        #expect(TokiPona.ssml("kili li, Bob & <n>!") == #"<speak><prosody rate="85%">"#
-            + #"<phoneme alphabet="ipa" ph="ˈki.li">kili</phoneme><break time="60ms"/>"#
-            + #"<phoneme alphabet="ipa" ph="li">li</phoneme>, Bob &amp; &lt;n&gt;!</prosody></speak>"#)
+        #expect(TokiPona.ssml("kili li pona, Bob & <n>!") == #"<speak><prosody rate="85%">"#
+            + #"<phoneme alphabet="ipa" ph="ˈki.li">kili</phoneme><break time="30ms"/>"#
+            + #"<phoneme alphabet="ipa" ph="li">li</phoneme> <phoneme alphabet="ipa" ph="ˈpo.na">pona</phoneme>, Bob &amp; &lt;n&gt;!</prosody></speak>"#)
         // SSML the system rejects would fall back to plain text.
         for text in ["kili li lon", "kili & <n>!", "  ", "1 < 2"] {
             #expect(AVSpeechUtterance(ssmlRepresentation: TokiPona.ssml(text)) != nil, "\(text)")
