@@ -133,7 +133,8 @@ As inherited from upstream, plus the session settings:
 - Hear a phrase: a link in a reply to `say:` and the words, such as
   `[toki pona](say:toki%20pona?lang=tok)`, shows a speaker and is spoken by the
   phone when tapped (tap again to stop). `lang` is a language tag (`es`,
-  `ja-JP`); toki pona, which iOS has no voice for, is read by a Finnish one.
+  `ja-JP`); toki pona, which iOS has no voice for, is read by an Italian one
+  told how to pronounce each word.
   An agent only writes these if told to, in its instructions file for
   example:
 

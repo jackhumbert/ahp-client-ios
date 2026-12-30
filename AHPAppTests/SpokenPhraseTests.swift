@@ -27,14 +27,37 @@ struct SpokenPhraseTests {
     }
 
     @Test func aLanguageFindsItsVoice() {
-        let available: Set = ["en-AU", "en-US", "es-ES", "es-MX", "fi-FI", "zh-CN", "zh-TW", "ar-001"]
+        let available: Set = ["en-AU", "en-US", "es-ES", "es-MX", "it-IT", "zh-CN", "zh-TW", "ar-001"]
         #expect(SpokenPhrase.voiceLanguage(for: "es-MX", available: available) == "es-MX")
         #expect(SpokenPhrase.voiceLanguage(for: "es", available: available) == "es-ES")
         #expect(SpokenPhrase.voiceLanguage(for: "en_us", available: available) == "en-US")
         #expect(SpokenPhrase.voiceLanguage(for: "zh-Hant", available: available) == "zh-TW")
         #expect(SpokenPhrase.voiceLanguage(for: "ar", available: available) == "ar-001")
-        #expect(SpokenPhrase.voiceLanguage(for: "tok", available: available) == "fi-FI")
+        #expect(SpokenPhrase.voiceLanguage(for: "tok", available: available) == "it-IT")
         #expect(SpokenPhrase.voiceLanguage(for: "xx", available: available) == nil)
+    }
+
+    @Test func tokiPonaWordsBecomeIPA() {
+        #expect(TokiPona.ipa("kili") == "ˈki.li")
+        #expect(TokiPona.ipa("li") == "li")
+        #expect(TokiPona.ipa("ante") == "ˈan.te")
+        #expect(TokiPona.ipa("kijetesantakalu") == "ˈki.je.te.san.ta.ka.lu")
+        #expect(TokiPona.ipa("ona") == "ˈo.na")
+        #expect(TokiPona.ipa("Sonja") == "ˈson.ja")
+        for other in ["hello", "kilt", "n", "pón", ""] {
+            #expect(TokiPona.ipa(other) == nil, "\(other)")
+        }
+    }
+
+    @Test func onlyTokiPonaPhrasesCarryPronunciations() {
+        let key = NSAttributedString.Key(AVSpeechSynthesisIPANotationAttribute)
+        let tok = phrase("say:mi%20moku%20e%20kili,%20Bob!?lang=tok")?.utterance()
+        let said = tok?.attributedSpeechString
+        #expect(said?.string == "mi moku e kili, Bob!")
+        #expect(said?.attribute(key, at: 10, effectiveRange: nil) as? String == "ˈki.li")
+        #expect(said?.attribute(key, at: 14, effectiveRange: nil) == nil)
+        #expect(said?.attribute(key, at: 16, effectiveRange: nil) == nil)
+        #expect(phrase("say:kili?lang=it")?.utterance().attributedSpeechString.attribute(key, at: 0, effectiveRange: nil) == nil)
     }
 
     @Test func aSpokenLinkGetsOneSpeakerInsideTheLink() {

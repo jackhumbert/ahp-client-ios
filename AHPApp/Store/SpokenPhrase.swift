@@ -39,9 +39,23 @@ struct SpokenPhrase: Hashable {
     // MARK: - Voices
 
     /// Languages iOS has no voice for, read by the closest one it has.
-    /// Toki pona: Finnish has the same five plain vowels, stresses the first
-    /// syllable and reads `j` as toki pona does; only its `w` leans to `v`.
-    private static let standIns = ["tok": "fi"]
+    /// Toki pona: Italian has the same five plain vowels, and a clearer short
+    /// `i` than Finnish; `TokiPona` tells it how to say each word.
+    private static let standIns = ["tok": "it"]
+
+    var isTokiPona: Bool {
+        language?.lowercased().split(whereSeparator: { "-_".contains($0) }).first == "tok"
+    }
+
+    /// The words as an utterance, with pronunciations where they are known. No
+    /// voice is set.
+    func utterance() -> AVSpeechUtterance {
+        guard isTokiPona else { return AVSpeechUtterance(string: text) }
+        let utterance = AVSpeechUtterance(attributedString: TokiPona.pronounced(text))
+        // A little under the default (0.5), which clips two-syllable words.
+        utterance.rate = 0.4
+        return utterance
+    }
 
     /// The tag among `available` (voices' languages, such as `fi-FI`) to read
     /// `language` with: that exact tag, else the language in its usual region,
@@ -61,6 +75,36 @@ struct SpokenPhrase: Hashable {
             return usual
         }
         return sameLanguage.min()
+    }
+}
+
+/// How toki pona is said. Its spelling is phonemic and its letters are their
+/// own IPA symbols, so a pronunciation is the word split into syllables, with
+/// the stress on the first.
+enum TokiPona {
+    /// `kili` → `ˈki.li`. Nil for a word that is not built as toki pona words
+    /// are: syllables of an optional consonant, a vowel and an optional `n`.
+    static func ipa(_ word: String) -> String? {
+        let word = word.lowercased()
+        // An `n` before a vowel begins the next syllable.
+        let syllable = /[jklmnpstw]?[aeiou](?:n(?![aeiou]))?/
+        let syllables = word.matches(of: syllable).map { String($0.output) }
+        guard !syllables.isEmpty, syllables.joined() == word else { return nil }
+        return (syllables.count > 1 ? "ˈ" : "") + syllables.joined(separator: ".")
+    }
+
+    /// `text` with a pronunciation on each toki pona word. Anything else in it
+    /// is left to the voice.
+    static func pronounced(_ text: String) -> NSAttributedString {
+        let result = NSMutableAttributedString(string: text)
+        for word in text.matches(of: /\p{L}+/) {
+            guard let ipa = ipa(String(word.output)) else { continue }
+            result.addAttribute(
+                NSAttributedString.Key(AVSpeechSynthesisIPANotationAttribute),
+                value: ipa, range: NSRange(word.range, in: text)
+            )
+        }
+        return result
     }
 }
 
@@ -88,7 +132,7 @@ final class PhraseSpeaker: NSObject {
         }
         if stopping { return }
 
-        let utterance = AVSpeechUtterance(string: phrase.text)
+        let utterance = phrase.utterance()
         if let language = phrase.language {
             let available = Set(AVSpeechSynthesisVoice.speechVoices().map(\.language))
             // By language, not by picking a voice: this gives the one the user
