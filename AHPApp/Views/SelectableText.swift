@@ -86,7 +86,20 @@ struct SelectableText: UIViewRepresentable {
             primaryActionFor textItem: UITextItem,
             defaultAction: UIAction
         ) -> UIAction? {
-            guard case .link(let url) = textItem.content, let openURL else { return defaultAction }
+            let url: URL
+            switch textItem.content {
+            case .link(let link):
+                url = link
+            case .textAttachment:
+                // The speaker after a spoken phrase belongs to its link.
+                guard let link = textView.attributedText.attribute(
+                    .link, at: textItem.range.location, effectiveRange: nil
+                ) as? URL else { return defaultAction }
+                url = link
+            default:
+                return defaultAction
+            }
+            guard let openURL else { return defaultAction }
             return UIAction { _ in openURL(url) }
         }
     }
@@ -97,6 +110,9 @@ enum QuoteReply {
     /// type the reply on.
     static func quoted(_ selection: String) -> String {
         let lines = selection
+            // The speaker drawn after a spoken phrase is not part of its text.
+            .replacingOccurrences(of: "\u{202F}\u{FFFC}", with: "")
+            .replacingOccurrences(of: "\u{FFFC}", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .components(separatedBy: .newlines)
             .map { $0.isEmpty ? ">" : "> \($0)" }

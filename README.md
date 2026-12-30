@@ -130,6 +130,18 @@ As inherited from upstream, plus the session settings:
 - Browse the session's files and open them — markdown rendered, code with line
   numbers, images — from the chat's folder button; links in replies to files
   (`[a](src/a.swift:42)`, relative or absolute) open the file at that line
+- Hear a phrase: a link in a reply to `say:` and the words, such as
+  `[toki pona](say:toki%20pona?lang=tok)`, shows a speaker and is spoken by the
+  phone when tapped (tap again to stop). `lang` is a language tag (`es`,
+  `ja-JP`); toki pona, which iOS has no voice for, is read by a Finnish one.
+  An agent only writes these if told to, in its instructions file for
+  example:
+
+  ```markdown
+  When you teach or quote a phrase in another language, link it so I can hear
+  it: [shown text](say:percent-encoded%20words?lang=<language tag>). The words
+  after say: must be in a script a text-to-speech voice can read.
+  ```
 - Browse a host's files without a session (⋯ → Browse Files on the session
   list): the same browser, from the host's root — or, behind a gateway with
   several machines, from the list of machines

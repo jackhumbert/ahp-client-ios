@@ -241,6 +241,7 @@ struct MarkdownBlocksView: View {
     /// The text's colour. A quote passes secondary: `foregroundStyle` does not
     /// reach into a UIKit text view.
     var textColor: UIColor = .label
+    @Environment(\.openURL) private var openURL
 
     init(_ source: String) {
         self.blocks = MarkdownBlock.parse(source)
@@ -259,6 +260,16 @@ struct MarkdownBlocksView: View {
         }
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // A phrase to say is spoken here, wherever the markdown is shown; every
+        // other link is the surrounding view's to open.
+        .environment(\.openURL, OpenURLAction { [openURL] url in
+            if SpokenPhrase.isSpoken(url) {
+                if let phrase = SpokenPhrase(url) { PhraseSpeaker.shared.toggle(phrase) }
+            } else {
+                openURL(url)
+            }
+            return .handled
+        })
     }
 
     @ViewBuilder
@@ -323,7 +334,7 @@ struct MarkdownBlocksView: View {
     private func tableRow(_ cells: [String], bold: Bool) -> some View {
         HStack(alignment: .top, spacing: 14) {
             ForEach(Array(cells.enumerated()), id: \.offset) { _, cell in
-                Text(Self.inline(cell, style: .subheadline))
+                Self.markingSpoken(Self.inline(cell, style: .subheadline))
                     .font(bold ? .subheadline.weight(.semibold) : .subheadline)
                     .frame(width: Self.columnWidth, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -359,6 +370,41 @@ struct MarkdownBlocksView: View {
         return parsed
     }
 
+    /// `text` with a speaker after each phrase that is spoken when tapped.
+    static func markingSpoken(_ text: AttributedString) -> Text {
+        var result = Text(verbatim: "")
+        var start = text.startIndex
+        for (link, range) in text.runs[\.link] {
+            guard let link, SpokenPhrase(link) != nil else { continue }
+            let phrase = Text(AttributedString(text[start..<range.upperBound]))
+            let speaker = Text(Image(systemName: spokenSymbol)).foregroundStyle(.tint)
+            result = Text("\(result)\(phrase)\u{202F}\(speaker)")
+            start = range.upperBound
+        }
+        guard start > text.startIndex else { return Text(text) }
+        return Text("\(result)\(Text(AttributedString(text[start...])))")
+    }
+
+    private static let spokenSymbol = "speaker.wave.2.fill"
+
+    /// The speaker `selectableInline` puts after a spoken phrase: a narrow
+    /// no-break space, which keeps it on the phrase's line, and the symbol.
+    /// Both carry the link, so tapping the speaker works too.
+    private static func spokenMark(link: URL, font: UIFont) -> NSAttributedString {
+        let attachment = NSTextAttachment()
+        attachment.image = UIImage(
+            systemName: spokenSymbol,
+            withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
+        )?.withRenderingMode(.alwaysTemplate)
+        let mark = NSMutableAttributedString(string: "\u{202F}")
+        mark.append(NSAttributedString(attachment: attachment))
+        mark.addAttributes(
+            [.font: font, .link: link, .foregroundColor: UIColor.tintColor],
+            range: NSRange(location: 0, length: mark.length)
+        )
+        return mark
+    }
+
     /// `inline` for UIKit: the same emphasis, code spans and links, as
     /// attributes a `UITextView` draws. `font` is the surrounding text's font
     /// and `style` its text style, which sizes code spans.
@@ -379,6 +425,12 @@ struct MarkdownBlocksView: View {
             weight: .regular
         )
         let result = NSMutableAttributedString()
+        // Emphasis can split a link into several runs; the speaker goes after
+        // the last.
+        var spokenEnds: [AttributedString.Index] = []
+        for (link, range) in parsed.runs[\.link] {
+            if let link, SpokenPhrase(link) != nil { spokenEnds.append(range.upperBound) }
+        }
         for run in parsed.runs {
             let intent = run.inlinePresentationIntent ?? []
             var runFont = font
@@ -400,6 +452,9 @@ struct MarkdownBlocksView: View {
                 attributes[.link] = link
             }
             result.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
+            if let link = run.link, spokenEnds.contains(run.range.upperBound) {
+                result.append(spokenMark(link: link, font: font))
+            }
         }
         // A host-declared font for a script the OS lacks (`FontAssets`), applied
         // only to the codepoint ranges the host named the font for.
