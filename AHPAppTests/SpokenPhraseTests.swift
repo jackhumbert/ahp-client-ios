@@ -39,7 +39,9 @@ struct SpokenPhraseTests {
 
     @Test func tokiPonaWordsBecomeIPA() {
         #expect(TokiPona.ipa("kili") == "ˈki.li")
+        #expect(TokiPona.ipa("lon") == "ˈlon")
         #expect(TokiPona.ipa("li") == "li")
+        #expect(TokiPona.ipa("la") == "la")
         #expect(TokiPona.ipa("ante") == "ˈan.te")
         #expect(TokiPona.ipa("kijetesantakalu") == "ˈki.je.te.san.ta.ka.lu")
         #expect(TokiPona.ipa("ona") == "ˈo.na")

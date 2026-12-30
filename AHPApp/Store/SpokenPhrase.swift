@@ -81,6 +81,11 @@ struct SpokenPhrase: Hashable {
 /// own IPA symbols, so a pronunciation is the word split into syllables, with
 /// the stress on the first.
 enum TokiPona {
+    /// Particles that begin a part of the sentence, where a speaker may pause.
+    private static let openers: Set = ["li", "e", "pi", "en", "o"]
+    /// Particles, which lean on the words around them and take no stress.
+    private static let unstressed = openers.union(["la"])
+
     /// `kili` → `ˈki.li`. Nil for a word that is not built as toki pona words
     /// are: syllables of an optional consonant, a vowel and an optional `n`.
     static func ipa(_ word: String) -> String? {
@@ -89,17 +94,17 @@ enum TokiPona {
         let syllable = /[jklmnpstw]?[aeiou](?:n(?![aeiou]))?/
         let syllables = word.matches(of: syllable).map { String($0.output) }
         guard !syllables.isEmpty, syllables.joined() == word else { return nil }
-        return (syllables.count > 1 ? "ˈ" : "") + syllables.joined(separator: ".")
+        return (unstressed.contains(word) ? "" : "ˈ") + syllables.joined(separator: ".")
     }
 
     /// `text` as SSML, with a pronunciation on each toki pona word; anything
     /// else in it is left to the voice.
     ///
-    /// A voice runs words together (`kili li lon` came out as one word), so a
-    /// space is a short break, except before `p`, `t` and `k`, which close the
-    /// mouth and so part the words already. No more breaks than needed: the
-    /// voice also draws out the words around each, which breaks up the flow,
-    /// and 30 ms is as short as it makes one. Punctuation makes its own pause.
+    /// A voice runs words together (`kili li lon` came out as one word), so
+    /// there is a short break before a particle that begins a part of the
+    /// sentence; elsewhere the stress on each word marks it off. A break at
+    /// every space disrupts the flow: the voice also draws out the words
+    /// around each. Punctuation makes its own pause.
     /// The rate is a little under the voice's own, which clips two-syllable
     /// words.
     static func ssml(_ text: String) -> String {
@@ -108,8 +113,7 @@ enum TokiPona {
         for word in text.matches(of: /\p{L}+/) {
             let between = text[end..<word.range.lowerBound]
             if end > text.startIndex, between.allSatisfy(\.isWhitespace) {
-                let stops = word.output.first.map { "ptkPTK".contains($0) } == true
-                body += stops ? " " : #"<break time="30ms"/>"#
+                body += openers.contains(word.output.lowercased()) ? #"<break time="30ms"/>"# : " "
             } else {
                 body += escaped(between)
             }
