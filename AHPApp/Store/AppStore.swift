@@ -109,6 +109,13 @@ final class AppStore {
     /// What the host offers for automations (`InitializeResult.automations`);
     /// `nil` when it has none, which hides the Automations screen.
     var automationCapabilities: AutomationCapabilities?
+    /// What to type to be offered suggestions; empty when the host has none.
+    ///
+    /// A gateway advertises only what all its hosts agree on, so "nothing
+    /// advertised" can still mean that this chat's host has them. Then the
+    /// usual two are tried, until a host says it lacks the command.
+    private(set) var completionTriggers = AppStore.usualCompletionTriggers
+    static let usualCompletionTriggers = ["/", "@"]
 
     /// Whether the host's handshake offered account quota (the ahp-py
     /// extension; see `AccountQuota.swift`).
@@ -998,6 +1005,8 @@ final class AppStore {
                 let result = try await connection.connect(to: url, headers: headers)
                 defaultDirectory = result.defaultDirectory
                 automationCapabilities = result.automations
+                let triggers = result.completionTriggerCharacters ?? []
+                completionTriggers = triggers.isEmpty ? Self.usualCompletionTriggers : triggers
                 declaresAccountQuota = result.meta?[AccountQuotaMethod.metaKey] != nil
 
                 // The host may offer display fonts for the scripts it serves
@@ -1301,6 +1310,7 @@ final class AppStore {
         changesets.removeAll()
         automations = nil
         automationCapabilities = nil
+        completionTriggers = Self.usualCompletionTriggers
         declaresAccountQuota = false
         modelResponses.removeAll()
         selectedSessionURI = nil
@@ -1489,6 +1499,22 @@ final class AppStore {
         // and, for the queued case, follow up with `pendingMessageRemoved` +
         // `turnStarted` once it consumes the queue.
         await dispatchChatAction(action, chatURI: chatURI)
+    }
+
+    /// Suggestions for the message being typed in the current chat. None when
+    /// the host cannot say: typing on works without them.
+    func completions(for message: TypedMessage) async -> [CompletionItem] {
+        guard connectionState == .connected, let chat = currentChatURI else { return [] }
+        do {
+            guard let items = try await connection.completions(chat: chat, message: message) else {
+                completionTriggers = []
+                return []
+            }
+            return items
+        } catch {
+            print("[AHP] completions failed: \(error)")
+            return []
+        }
     }
 
     /// Take back a message still waiting in the current chat.

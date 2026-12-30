@@ -11,6 +11,8 @@ struct ChatView: View {
     /// Images picked or pasted into the message box, sent with the next message.
     @State private var inputImages: [ComposerImage] = []
     @State private var inputFocused = false
+    /// `/` and `@` suggestions for the message being typed.
+    @State private var completer = MessageCompleter()
     /// Tracks whether the scroll position is at (or near) the bottom.
     @State private var isAtBottom = true
     /// URI of an interactive terminal to navigate to.
@@ -273,6 +275,7 @@ struct ChatView: View {
                             text: $inputText,
                             isFocused: $inputFocused,
                             images: $inputImages,
+                            completer: completer,
                             acceptsImages: acceptsImages,
                             modelPicker: SessionInlineAccessories(
                                 permissionModel: sessionPermissionPickerModel,
@@ -287,12 +290,13 @@ struct ChatView: View {
                             guard !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                     || !images.isEmpty else { return }
                             let message = inputText
+                            let attachments = completer.take(for: message) + ComposerImage.attachments(images)
                             inputText = ""
                             inputImages = []
                             Task {
                                 await store.sendMessage(
                                     message,
-                                    attachments: images.isEmpty ? nil : ComposerImage.attachments(images),
+                                    attachments: attachments.isEmpty ? nil : attachments,
                                     delivery: delivery
                                 )
                             }
@@ -648,6 +652,8 @@ struct InputBar<ModelPicker: View>: View {
     @Binding var isFocused: Bool
     /// Images to send with the message, picked from Photos or pasted.
     @Binding var images: [ComposerImage]
+    /// Holds the suggestions shown above the box.
+    var completer = MessageCompleter()
     /// False hides the picture button and leaves Paste to text.
     var acceptsImages = true
     /// Sits in the box's bottom-left corner, across from Send.
@@ -670,7 +676,33 @@ struct InputBar<ModelPicker: View>: View {
 
     private let containerRadius: CGFloat = 20
 
+    /// The suggestions that belong to what is in the box right now.
+    private var suggestions: [CompletionItem] {
+        isFocused && completer.typed.text == text ? completer.items : []
+    }
+
     var body: some View {
+        VStack(spacing: 8) {
+            if !suggestions.isEmpty {
+                CompletionList(items: suggestions) { item in
+                    if let message = completer.accept(item) { text = message.text }
+                }
+            }
+            messageBox
+        }
+        .task(id: Asking(typed: completer.typed, chat: store.currentChatURI)) {
+            await completer.refresh(triggers: store.completionTriggers) { message in
+                await store.completions(for: message)
+            }
+        }
+    }
+
+    private struct Asking: Equatable {
+        let typed: TypedMessage
+        let chat: String?
+    }
+
+    private var messageBox: some View {
         VStack(spacing: 0) {
             if acceptsImages, !images.isEmpty {
                 ComposerImageStrip(images: $images)
@@ -680,6 +712,7 @@ struct InputBar<ModelPicker: View>: View {
             ComposerTextView(
                 text: $text,
                 isFocused: $isFocused,
+                typed: Bindable(completer).typed,
                 onPasteImages: acceptsImages ? { attach($0) } : nil
             )
             .overlay(alignment: .topLeading) {
@@ -1136,7 +1169,7 @@ private struct AccessoryChrome: ViewModifier {
 
 // MARK: - Glass Background
 
-private extension View {
+extension View {
     @ViewBuilder
     func glassInputBackground(cornerRadius: CGFloat) -> some View {
         if #available(iOS 26, *) {

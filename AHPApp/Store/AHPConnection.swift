@@ -427,6 +427,24 @@ actor AHPConnection {
         )
     }
 
+    /// Suggestions for a message being typed in `chat`. Nil when the host does
+    /// not have the command. One that is slow to answer costs nothing but the
+    /// suggestions, so it does not count as a lost connection.
+    func completions(chat: String, message: TypedMessage) async throws -> [CompletionItem]? {
+        do {
+            let result: CompletionsResult = try await sendRequest(
+                method: "completions",
+                params: CompletionsParams(
+                    channel: chat, kind: .userMessage, text: message.text, offset: message.cursor
+                ),
+                closesOnTimeout: false
+            )
+            return result.items
+        } catch ConnectionError.requestFailed(let code, _) where code == JsonRpcErrorCodes.methodNotFound {
+            return nil
+        }
+    }
+
     /// Push a bearer token for a protected resource so subsequent agent
     /// requests can succeed. Wraps the `authenticate` JSON-RPC command.
     func authenticate(channel: String, resource: String, token: String) async throws {

@@ -147,6 +147,13 @@ Before blaming the app for something missing on screen, look at the wire:
   `AHPAppTests/ChangesLiveTests.swift` drives the store against it when run
   with `TEST_RUNNER_AHP_LIVE_EDIT_HOST=127.0.0.1:4394`, and is skipped
   otherwise.
+- **`/` and `@` suggestions**: `scripts/completion_host.py` serves one agent on
+  `127.0.0.1:4399` with made-up commands and files, in the shape ahp-py's
+  Claude host sends; its replies list the attachments a message arrived with.
+  With `scripts/fake_bash_host.py` and `scripts/local_gateway.py` running too,
+  the same agent is behind a gateway that advertises no triggers.
+  `AHPAppTests/CompletionsLiveTests.swift` runs against both when given
+  `TEST_RUNNER_AHP_LIVE_COMPLETION_HOSTS=127.0.0.1:4399,127.0.0.1:4396`.
 - **Automations**: `scripts/automation_host.py` serves the echo agent on
   `127.0.0.1:4399` with every automation capability and an in-memory store.
   `AHPAppTests/AutomationsLiveTests.swift` drives the store against it when

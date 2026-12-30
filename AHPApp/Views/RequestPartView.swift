@@ -25,6 +25,8 @@ struct UserBubble: View {
         var result = parsed.pills
         if let attachments, !attachments.isEmpty {
             for (i, a) in attachments.enumerated() where a.embeddedImage == nil {
+                // A slash command is the message's own text already.
+                if a.displayKind == "command", text.contains(a.label) { continue }
                 let icon = attachmentIcon(displayKind: a.displayKind)
                 let label = a.label
                 let content = a.contentString

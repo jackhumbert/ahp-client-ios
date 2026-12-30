@@ -203,6 +203,9 @@ final class ImagePastingTextView: UITextView, UITextPasteDelegate {
 struct ComposerTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var isFocused: Bool
+    /// The text with the cursor in it, reported on every change. Written along
+    /// with `text`, it also places the cursor; `text` alone puts it at the end.
+    @Binding var typed: TypedMessage
     var maxLines = 8
     /// Nil leaves Paste to text alone.
     var onPasteImages: (([UIImage]) -> Void)?
@@ -227,7 +230,12 @@ struct ComposerTextView: UIViewRepresentable {
         context.coordinator.parent = self
         view.onPasteImages = onPasteImages
         if view.text != text {
+            context.coordinator.isUpdating = true
             view.text = text
+            if typed.text == text {
+                view.selectedRange = NSRange(location: typed.cursor, length: 0)
+            }
+            context.coordinator.isUpdating = false
             view.invalidateIntrinsicContentSize()
         }
         // Focus is applied after the update: becoming first responder calls
@@ -263,6 +271,8 @@ struct ComposerTextView: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerTextView
+        /// Set while `updateUIView` writes, when state must not be changed.
+        var isUpdating = false
 
         init(_ parent: ComposerTextView) {
             self.parent = parent
@@ -270,7 +280,18 @@ struct ComposerTextView: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             parent.text = textView.text
+            report(textView)
             textView.invalidateIntrinsicContentSize()
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            report(textView)
+        }
+
+        private func report(_ textView: UITextView) {
+            guard !isUpdating else { return }
+            let now = TypedMessage(text: textView.text, cursor: NSMaxRange(textView.selectedRange))
+            if parent.typed != now { parent.typed = now }
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {

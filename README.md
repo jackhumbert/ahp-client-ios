@@ -122,6 +122,12 @@ As inherited from upstream, plus the session settings:
   that expand (Settings → Tool Calls); a call waiting on you is always a card.
   A call's details show its input and output, with JSON indented and
   coloured (keys kept in the order the tool sent them)
+- `/` and `@` in the message box suggest what the host offers there
+  (`completions`): with the Claude Code host, its commands and skills at the
+  start of a message, and files and folders of the session's project anywhere.
+  A suggestion taken goes with the message as an attachment, unless you delete
+  its text again. A gateway advertises trigger characters only when all its
+  hosts have the same, so the app tries `/` and `@` when none are advertised
 - Read an edit before you approve it: a call that proposes file edits
   (`edits`; the Claude Code host sends them) lists each file with its line
   counts, and a tap shows the diff. A finished edit's card, and any call's
