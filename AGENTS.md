@@ -145,6 +145,9 @@ Before blaming the app for something missing on screen, look at the wire:
   `AHPAppTests/AutomationsLiveTests.swift` drives the store against it when
   run with `TEST_RUNNER_AHP_LIVE_AUTOMATION_HOST=127.0.0.1:4399`, and is
   skipped otherwise.
+- **Account quota**: `scripts/quota_host.py` serves the echo agent with a
+  made-up quota source and one that always fails, on `127.0.0.1:4395`
+  (`--port` to put two behind `local_gateway.py`).
 - **Summaries**: `AHPAppTests/ModelResponsesTests.swift`'s live suite asks
   `python -m ahp_host` (whose echo agent has a hidden utility model) for one,
   when run with `TEST_RUNNER_AHP_LIVE_HOST=127.0.0.1:<port>`.

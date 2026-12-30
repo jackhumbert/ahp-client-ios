@@ -343,6 +343,43 @@ actor AHPConnection {
         try await sendRequest(method: method, params: params)
     }
 
+    // MARK: - Account quota (ahp-py extension, see AccountQuota.swift)
+
+    /// Lists the host's quota sources and reads each.
+    func accountQuota() async throws -> AccountQuotaResult {
+        let listed: ListQuotaSourcesResult
+        do {
+            listed = try await sendRequest(
+                method: AccountQuotaMethod.list, params: ListQuotaSourcesParams(), closesOnTimeout: false
+            )
+        } catch ConnectionError.requestFailed(let code, _) where code == JsonRpcErrorCodes.methodNotFound {
+            return .unsupported
+        }
+        let readings = await withTaskGroup(of: (String, QuotaReading?).self) { group in
+            for source in listed.sources {
+                group.addTask { (source.id, await self.readQuota(source.id)) }
+            }
+            return await group.reduce(into: [String: QuotaReading]()) { $0[$1.0] = $1.1 }
+        }
+        return .quotas(
+            listed.sources.map { AccountQuota(source: $0, reading: readings[$0.id]) },
+            incomplete: listed.incomplete ?? false
+        )
+    }
+
+    /// Nil when the host cannot say: one account's failure must not hide the
+    /// others.
+    private func readQuota(_ source: String) async -> QuotaReading? {
+        do {
+            return try await sendRequest(
+                method: AccountQuotaMethod.read, params: ReadQuotaParams(source: source), closesOnTimeout: false
+            )
+        } catch {
+            print("[AHP] readQuota failed: \(error)")
+            return nil
+        }
+    }
+
     // MARK: - Session sharing (ahp-py extension, see SessionSharing.swift)
 
     /// Whether and with whom `session` is shared, as far as this connection
@@ -711,16 +748,21 @@ actor AHPConnection {
 
     // MARK: - Private: Commands
 
+    /// A request nobody answers normally means a dead connection, so it is
+    /// closed. `closesOnTimeout: false` is for one that can be slow by nature:
+    /// reading a quota may start a process or call a vendor's API.
     private func sendRequest<P: Encodable & Sendable, R: Decodable & Sendable>(
         method: String,
-        params: P
+        params: P,
+        closesOnTimeout: Bool = true
     ) async throws -> R {
         do {
             let handle = try await currentClientHandle()
             return try await handle.request(method: method, params: params)
         } catch {
             let mapped = mapConnectionError(error)
-            if let connectionError = mapped as? ConnectionError,
+            if closesOnTimeout,
+               let connectionError = mapped as? ConnectionError,
                case .timeout = connectionError {
                 await closeAfterRequestTimeout()
             }

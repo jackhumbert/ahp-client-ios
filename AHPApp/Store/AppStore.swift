@@ -107,6 +107,10 @@ final class AppStore {
     /// `nil` when it has none, which hides the Automations screen.
     var automationCapabilities: AutomationCapabilities?
 
+    /// Whether the host's handshake offered account quota (the ahp-py
+    /// extension; see `AccountQuota.swift`).
+    var declaresAccountQuota = false
+
     /// One-off model answers (`ext-model-responses`) by channel, while shown.
     var modelResponses: [String: ModelResponse] = [:]
 
@@ -989,6 +993,7 @@ final class AppStore {
                 let result = try await connection.connect(to: url, headers: headers)
                 defaultDirectory = result.defaultDirectory
                 automationCapabilities = result.automations
+                declaresAccountQuota = result.meta?[AccountQuotaMethod.metaKey] != nil
 
                 // The host may offer display fonts for the scripts it serves
                 // (`_meta["ahp-py/fonts"]`, ahp-py's `ext/fonts`): fetch the
@@ -1164,6 +1169,8 @@ final class AppStore {
                 let result = try await connection.reconnect(to: url, headers: headers)
                 applyReconnectResult(result)
                 await syncFonts(afterReconnect: result)
+                // A host that refused the `reconnect` was initialized afresh.
+                declaresAccountQuota = await connection.handshakeMeta?[AccountQuotaMethod.metaKey] != nil
                 setConnectionStage(refreshSummaries ? .loadingSessions : .idle)
                 recordSuccessfulReconnect()
                 // Re-push the token after reconnect in case the server lost
@@ -1288,6 +1295,7 @@ final class AppStore {
         sessionSharing.removeAll()
         automations = nil
         automationCapabilities = nil
+        declaresAccountQuota = false
         modelResponses.removeAll()
         selectedSessionURI = nil
         rootState = RootState(agents: [])

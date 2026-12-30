@@ -57,6 +57,12 @@ As inherited from upstream, plus the session settings:
   the last run's session) where the host offers it. A host that can check a
   definition (`validate`) does so before it is saved, and its objections are
   shown. A refused change says why
+- Account usage, on a host or gateway that reports it (`ahp-py`'s `ahp-py/quota`
+  extension): **Usage** in the session list's **⋯** menu shows each agent's
+  account limits by machine, with how much is used, when it resets and how old
+  the reading is. It reads on opening and when you pull to refresh. A number
+  the host does not know is left out, never shown as zero; the Claude Code host
+  learns its limits only as sessions run, so it has none just after a restart
 - **Send Later…** in the chat's **⋯** menu schedules a message into the
   current chat at a time you pick: a one-time automation that targets this
   chat, offered where the host supports both (`oneTime`, `targets.chat`)

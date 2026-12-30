@@ -1466,6 +1466,79 @@ struct ReconnectFontTests {
     }
 }
 
+// MARK: - Account quota
+
+@MainActor
+struct AccountQuotaRequestTests {
+    private let transport = TestWebSocketTransport()
+
+    private func connectedStore(timeout: UInt64 = 15_000_000_000) async throws -> AppStore {
+        let transport = transport
+        let store = AppStore(connection: AHPConnection(
+            clientId: "test-client", requestTimeoutNanoseconds: timeout
+        ) { _, _ in transport })
+        let server = ServerConfiguration(name: "Test", host: "example.test")
+        store.servers = [server]
+        store.selectedServerId = server.id
+        try await connectStore(store, over: transport, summaries: [])
+        return store
+    }
+
+    private func answer(_ id: Int, _ body: String) async {
+        await transport.enqueueIncoming(Data(#"{"jsonrpc":"2.0","id":\#(id),\#(body)}"#.utf8))
+    }
+
+    private func nextRequest() async throws -> TransportRequest {
+        let message = try await transport.nextSentMessage(timeoutNanoseconds: 2_000_000_000)
+        return TransportRequest(method: message.method, id: try requireRequestID(message))
+    }
+
+    private struct TransportRequest {
+        let method: String?
+        let id: Int
+    }
+
+    @Test func oneFailedSourceDoesNotHideTheOther() async throws {
+        let store = try await connectedStore()
+        let fetch = Task { try await store.fetchAccountQuota() }
+        let list = try await nextRequest()
+        #expect(list.method == "ahp-py/listQuotaSources")
+        await answer(list.id, #""result":{"incomplete":true,"sources":[{"id":"x1","label":"claude"},{"id":"x2","label":"claude"}]}"#)
+        // Sent together, so in either order: fail the first, answer the second.
+        let first = try await nextRequest()
+        let second = try await nextRequest()
+        #expect([first.method, second.method] == ["ahp-py/readQuota", "ahp-py/readQuota"])
+        await answer(first.id, #""error":{"code":-32603,"message":"Quota source could not be read"}"#)
+        await answer(second.id, #""result":{"source":"x","snapshot":{"pools":[{"poolId":"plan","meters":[]}]}}"#)
+        guard case .quotas(let quotas, let incomplete) = try await fetch.value else {
+            Issue.record("expected quotas")
+            return
+        }
+        #expect(incomplete)
+        #expect(quotas.map(\.id) == ["x1", "x2"])
+        #expect(quotas.filter { $0.reading == nil }.count == 1)
+        await store.disconnect()
+    }
+
+    @Test func aHostWithoutTheExtensionIsUnsupported() async throws {
+        let store = try await connectedStore()
+        #expect(!store.offersAccountQuota)
+        let fetch = Task { try await store.fetchAccountQuota() }
+        await answer(try await nextRequest().id, #""error":{"code":-32601,"message":"Method not found"}"#)
+        #expect(try await fetch.value == .unsupported)
+        await store.disconnect()
+    }
+
+    /// Reading may start a process on the host; a slow one is no sign of a
+    /// dead connection.
+    @Test func aSlowReadKeepsTheConnection() async throws {
+        let store = try await connectedStore(timeout: 300_000_000)
+        await #expect(throws: (any Error).self) { try await store.fetchAccountQuota() }
+        #expect(store.connectionState == .connected)
+        await store.disconnect()
+    }
+}
+
 private actor TestWebSocketTransport: AHPWebSocketTransport {
     enum TransportError: Error {
         case closed

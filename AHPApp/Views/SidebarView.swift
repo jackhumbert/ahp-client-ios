@@ -110,6 +110,7 @@ struct SidebarView: View {
     @State private var editingServer: ServerConfiguration?
     @State private var showingTunnels = false
     @State private var showingAutomations = false
+    @State private var showingUsage = false
     /// The host's files, browsed from its root rather than a session's folder.
     @State private var browsingFiles = false
     @AppStorage("sessionGroupingMode") private var groupingMode: SessionGroupingMode = .byTime
@@ -318,6 +319,13 @@ struct SidebarView: View {
                                     Label("Automations", systemImage: "clock.arrow.circlepath")
                                 }
                             }
+                            if store.connectionState == .connected, store.offersAccountQuota {
+                                Button {
+                                    showingUsage = true
+                                } label: {
+                                    Label("Usage", systemImage: "gauge.with.dots.needle.33percent")
+                                }
+                            }
                             Button {
                                 Task {
                                     if store.connectionState == .connected {
@@ -405,6 +413,10 @@ struct SidebarView: View {
         }
         .sheet(isPresented: $showingAutomations) {
             AutomationsView()
+                .environment(store)
+        }
+        .sheet(isPresented: $showingUsage) {
+            UsageView()
                 .environment(store)
         }
         .sheet(isPresented: $showingTunnels) {
