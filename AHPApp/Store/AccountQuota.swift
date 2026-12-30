@@ -69,7 +69,12 @@ nonisolated struct QuotaPool: Codable, Equatable, Identifiable, Sendable {
 nonisolated struct QuotaMeter: Codable, Equatable, Identifiable, Sendable {
     struct Meta: Codable, Equatable, Sendable {
         var observedAt: String?
-        enum CodingKeys: String, CodingKey { case observedAt = "ahp-py/observedAt" }
+        /// Why the meter has its status, as a sentence to show.
+        var statusReason: String?
+        enum CodingKeys: String, CodingKey {
+            case observedAt = "ahp-py/observedAt"
+            case statusReason = "ahp-py/statusReason"
+        }
     }
 
     var meterId: String
@@ -107,6 +112,7 @@ nonisolated struct QuotaMeter: Codable, Equatable, Identifiable, Sendable {
         case "seven_day": return "Weekly limit"
         case "seven_day_opus": return "Weekly limit, Opus"
         case "seven_day_sonnet": return "Weekly limit, Sonnet"
+        case "overage": return "Extra usage"
         default: break
         }
         if let label, !label.isEmpty { return label.prefix(1).uppercased() + label.dropFirst() }
@@ -149,6 +155,8 @@ nonisolated struct QuotaMeter: Codable, Equatable, Identifiable, Sendable {
         case "ok": return "Within limit"
         case "warning": return "Near limit"
         case "exceeded": return "Limit reached"
+        // The account does not have it, rather than having used it up.
+        case "unavailable": return "Not available"
         default: return status
         }
     }

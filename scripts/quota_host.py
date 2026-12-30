@@ -1,7 +1,7 @@
 """Test-only host: the echo agent with account quota, on 127.0.0.1:4395.
 
 Two sources: "echo", whose made-up limits cover a percentage, a count, a
-status with no number and a limit already reached; and "silent", which always
+status with no number, a limit already reached and one the account lacks; and "silent", which always
 fails, as Claude's does until a session has run. It is how the app's Usage
 screen is exercised.
 
@@ -33,10 +33,13 @@ class Plan:
             {"meterId": "seven_day_opus", "window": "P7D", "status": "ok", "resetsAt": after(days=3), **seen},
         ]
         requests = {"meterId": "premium", "label": "premium requests", "used": 300, "limit": 300, "unit": "requests"}
+        why = {"ahp-py/statusReason": "Not turned on for this account"}
+        off = {"meterId": "overage", "status": "unavailable", "_meta": why}
         return {
             "pools": [
                 {"poolId": "plan", "label": "Plan", "meters": plan},
                 {"poolId": "extra", "label": "Extra", "meters": [requests]},
+                {"poolId": "overage", "label": "Extra usage", "meters": [off]},
             ]
         }
 

@@ -136,6 +136,9 @@ private struct QuotaMeterRow: View {
                 if let pool, pool.localizedCaseInsensitiveCompare(meter.title) != .orderedSame {
                     Text(pool)
                 }
+                if let reason = meter.meta?.statusReason {
+                    Text(reason)
+                }
                 if let reset = meter.resetDate {
                     Text("Resets \(reset.formatted(.relative(presentation: .named))), \(Self.short(reset))")
                 }

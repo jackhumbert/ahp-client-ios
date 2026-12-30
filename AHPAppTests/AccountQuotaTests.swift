@@ -29,6 +29,16 @@ struct AccountQuotaTests {
         #expect(meter.statusText == "Near limit")
     }
 
+    @Test func whatTheAccountDoesNotHaveIsNotALimitReached() throws {
+        let meter = try meter(#"""
+        {"meterId":"overage","status":"unavailable","_meta":{"ahp-py/statusReason":"Not turned on for this account"}}
+        """#)
+        #expect(meter.title == "Extra usage")
+        #expect(meter.statusText == "Not available")
+        #expect(meter.level == .ok)
+        #expect(meter.meta?.statusReason == "Not turned on for this account")
+    }
+
     @Test func aCountIsAFractionOfItsLimit() throws {
         let used = try meter(#"{"meterId":"premium","label":"premium","used":3,"limit":12,"unit":"requests"}"#)
         #expect(used.title == "Premium")
