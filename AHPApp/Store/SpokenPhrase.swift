@@ -50,11 +50,10 @@ struct SpokenPhrase: Hashable {
     /// The words as an utterance, with pronunciations where they are known. No
     /// voice is set.
     func utterance() -> AVSpeechUtterance {
-        guard isTokiPona else { return AVSpeechUtterance(string: text) }
-        let utterance = AVSpeechUtterance(attributedString: TokiPona.pronounced(text))
-        // A little under the default (0.5), which clips two-syllable words.
-        utterance.rate = 0.4
-        return utterance
+        if isTokiPona, let utterance = AVSpeechUtterance(ssmlRepresentation: TokiPona.ssml(text)) {
+            return utterance
+        }
+        return AVSpeechUtterance(string: text)
     }
 
     /// The tag among `available` (voices' languages, such as `fi-FI`) to read
@@ -93,18 +92,37 @@ enum TokiPona {
         return (syllables.count > 1 ? "ˈ" : "") + syllables.joined(separator: ".")
     }
 
-    /// `text` with a pronunciation on each toki pona word. Anything else in it
-    /// is left to the voice.
-    static func pronounced(_ text: String) -> NSAttributedString {
-        let result = NSMutableAttributedString(string: text)
+    /// `text` as SSML, with a pronunciation on each toki pona word; anything
+    /// else in it is left to the voice.
+    ///
+    /// A voice runs words together (`kili li lon` came out as one word), so
+    /// each space is a short break. Punctuation makes its own pause. The rate
+    /// is a little under the voice's own, which clips two-syllable words.
+    static func ssml(_ text: String) -> String {
+        var body = ""
+        var end = text.startIndex
         for word in text.matches(of: /\p{L}+/) {
-            guard let ipa = ipa(String(word.output)) else { continue }
-            result.addAttribute(
-                NSAttributedString.Key(AVSpeechSynthesisIPANotationAttribute),
-                value: ipa, range: NSRange(word.range, in: text)
-            )
+            let between = text[end..<word.range.lowerBound]
+            if end > text.startIndex, between.allSatisfy(\.isWhitespace) {
+                body += #"<break time="60ms"/>"#
+            } else {
+                body += escaped(between)
+            }
+            if let ipa = ipa(String(word.output)) {
+                body += #"<phoneme alphabet="ipa" ph="\#(ipa)">\#(word.output)</phoneme>"#
+            } else {
+                body += escaped(word.output)
+            }
+            end = word.range.upperBound
         }
-        return result
+        body += escaped(text[end...])
+        return #"<speak><prosody rate="85%">\#(body)</prosody></speak>"#
+    }
+
+    private static func escaped(_ text: Substring) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
     }
 }
 

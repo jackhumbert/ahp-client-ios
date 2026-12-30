@@ -49,15 +49,14 @@ struct SpokenPhraseTests {
         }
     }
 
-    @Test func onlyTokiPonaPhrasesCarryPronunciations() {
-        let key = NSAttributedString.Key(AVSpeechSynthesisIPANotationAttribute)
-        let tok = phrase("say:mi%20moku%20e%20kili,%20Bob!?lang=tok")?.utterance()
-        let said = tok?.attributedSpeechString
-        #expect(said?.string == "mi moku e kili, Bob!")
-        #expect(said?.attribute(key, at: 10, effectiveRange: nil) as? String == "ˈki.li")
-        #expect(said?.attribute(key, at: 14, effectiveRange: nil) == nil)
-        #expect(said?.attribute(key, at: 16, effectiveRange: nil) == nil)
-        #expect(phrase("say:kili?lang=it")?.utterance().attributedSpeechString.attribute(key, at: 0, effectiveRange: nil) == nil)
+    @Test func tokiPonaIsSpokenWordByWord() {
+        #expect(TokiPona.ssml("kili li, Bob & <n>!") == #"<speak><prosody rate="85%">"#
+            + #"<phoneme alphabet="ipa" ph="ˈki.li">kili</phoneme><break time="60ms"/>"#
+            + #"<phoneme alphabet="ipa" ph="li">li</phoneme>, Bob &amp; &lt;n&gt;!</prosody></speak>"#)
+        // SSML the system rejects would fall back to plain text.
+        for text in ["kili li lon", "kili & <n>!", "  ", "1 < 2"] {
+            #expect(AVSpeechUtterance(ssmlRepresentation: TokiPona.ssml(text)) != nil, "\(text)")
+        }
     }
 
     @Test func aSpokenLinkGetsOneSpeakerInsideTheLink() {
