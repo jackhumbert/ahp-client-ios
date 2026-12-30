@@ -51,8 +51,9 @@ Its Python siblings live in one monorepo, `ahp-py`, cloned next to this one
 
 Current state: **working, pre-alpha.** Ported to spec 1.2.0 (upstream `main`,
 untagged); a full turn completes in the iOS 26.5 simulator against `python -m
-ahp_host`. Tool approvals, input requests, terminals, reconnection and the
-gateway are ported but not yet exercised against a host.
+ahp_host`, and tool approvals against `scripts/edit_host.py`. Input requests,
+terminals, reconnection and the gateway are ported but not yet exercised
+against a host.
 
 The bundle ID is `com.jhumbert.agent-host-client` (upstream's
 `com.rebornix.AHPApp` belongs to another developer account).
@@ -140,6 +141,12 @@ Before blaming the app for something missing on screen, look at the wire:
   agent on `127.0.0.1:4398` whose every turn opens a read-only worker chat
   (linked from a `subagent` tool result) and lists it with a background shell;
   both keep running after the turn ends, then leave the list.
+- **Edits to approve**: `scripts/edit_host.py` serves one agent on
+  `127.0.0.1:4394` whose every turn proposes an edit and a new file, waits for
+  approval, and publishes a changeset of both.
+  `AHPAppTests/ChangesLiveTests.swift` drives the store against it when run
+  with `TEST_RUNNER_AHP_LIVE_EDIT_HOST=127.0.0.1:4394`, and is skipped
+  otherwise.
 - **Automations**: `scripts/automation_host.py` serves the echo agent on
   `127.0.0.1:4399` with every automation capability and an in-memory store.
   `AHPAppTests/AutomationsLiveTests.swift` drives the store against it when

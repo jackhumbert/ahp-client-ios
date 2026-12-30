@@ -327,6 +327,12 @@ struct ToolCallPartView: View {
                     }
                 }
 
+            // What it will change, to read before approving; or did change.
+            let edits = EditedFile.proposed(by: toolCall) + EditedFile.made(by: toolCall)
+            if !edits.isEmpty {
+                EditedFileButtons(files: edits)
+            }
+
             // Action buttons
             actionButtons
         }
@@ -478,11 +484,13 @@ struct ToolCallPartView: View {
         case .pendingResultConfirmation:
             decisionRow(
                 deny: DecisionButton(label: "Reject") {
-                    // Result denial not exposed yet
+                    if let ids = turnAndToolId {
+                        Task { await store.confirmToolCallResult(toolCallId: ids.toolCallId, turnId: ids.turnId, approved: false) }
+                    }
                 },
                 approve: DecisionButton(label: "Accept") {
                     if let ids = turnAndToolId {
-                        Task { await store.approveToolCallResult(toolCallId: ids.toolCallId, turnId: ids.turnId) }
+                        Task { await store.confirmToolCallResult(toolCallId: ids.toolCallId, turnId: ids.turnId, approved: true) }
                     }
                 }
             )
@@ -789,6 +797,17 @@ struct ToolCallDetailSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    // --- Proposed Changes ---
+                    let proposed = EditedFile.proposed(by: toolCall)
+                    if !proposed.isEmpty {
+                        Section {
+                            EditedFileButtons(files: proposed)
+                        } header: {
+                            Label("Changes", systemImage: "plus.forwardslash.minus")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                    }
+
                     // --- Input Section ---
                     if let input = toolInput, !input.isEmpty {
                         Section {
@@ -895,24 +914,9 @@ struct ToolResultContentView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         case .fileEdit(let edit):
-            HStack {
-                Image(systemName: "doc.badge.gearshape")
-                VStack(alignment: .leading) {
-                    Text("File edit")
-                        .font(.caption.bold())
-                    if let diff = edit.diff {
-                        HStack(spacing: 4) {
-                            Text("+\(diff.added ?? 0)")
-                                .foregroundStyle(.green)
-                            Text("-\(diff.removed ?? 0)")
-                                .foregroundStyle(.red)
-                        }
-                        .font(.caption)
-                    }
-                }
+            if let file = EditedFile(edit) {
+                EditedFileButtons(files: [file])
             }
-            .padding(8)
-            .background(Color(.systemGray5), in: RoundedRectangle(cornerRadius: 8))
         case .terminal(let t):
             TerminalToolResultView(ref: t)
         case .subagent(let s):

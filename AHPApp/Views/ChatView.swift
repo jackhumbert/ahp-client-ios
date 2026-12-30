@@ -16,6 +16,7 @@ struct ChatView: View {
     /// URI of an interactive terminal to navigate to.
     @State private var activeTerminalURI: String?
     @State private var browsingFiles = false
+    @State private var showingChanges = false
     @State private var sharing = false
     @State private var scheduling = false
     @State private var summarizing = false
@@ -314,6 +315,12 @@ struct ChatView: View {
                         }
                         .disabled(store.connectionState != .connected)
                     }
+                    if !store.currentChangesets.isEmpty {
+                        Button("Changes", systemImage: "plus.forwardslash.minus") {
+                            showingChanges = true
+                        }
+                        .disabled(store.connectionState != .connected)
+                    }
                     Button("New Terminal", systemImage: "terminal") {
                         Task {
                             if let uri = await store.createTerminal() {
@@ -397,6 +404,10 @@ struct ChatView: View {
             if let uri = store.selectedSessionURI, store.sessionSharing[uri] == nil {
                 await store.refreshSharing(for: uri)
             }
+        }
+        .sheet(isPresented: $showingChanges) {
+            ChangesView(changesets: store.currentChangesets)
+                .environment(store)
         }
         .sheet(isPresented: $browsingFiles) {
             if let folder = store.currentWorkingDirectory {

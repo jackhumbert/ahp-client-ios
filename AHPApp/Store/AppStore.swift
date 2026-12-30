@@ -103,6 +103,9 @@ final class AppStore {
     /// result references a terminal resource.
     var terminals: [String: TerminalState] = [:]
 
+    /// Changesets being looked at, by channel URI (see ``openChangeset(uri:)``).
+    var changesets: [String: ChangesetState] = [:]
+
     /// What the host offers for automations (`InitializeResult.automations`);
     /// `nil` when it has none, which hides the Automations screen.
     var automationCapabilities: AutomationCapabilities?
@@ -123,6 +126,8 @@ final class AppStore {
 
     /// Terminal URIs we have in-flight subscriptions for, to avoid duplicate subscribes.
     private var subscribingTerminals: Set<String> = []
+    /// Changeset URIs a view has open, whether or not their state has arrived.
+    private var openChangesets: Set<String> = []
 
     /// Currently selected session URI.
     var selectedSessionURI: String?
@@ -1293,6 +1298,7 @@ final class AppStore {
         authRequiredResources.removeAll()
         authenticatingSessions.removeAll()
         sessionSharing.removeAll()
+        changesets.removeAll()
         automations = nil
         automationCapabilities = nil
         declaresAccountQuota = false
@@ -1663,14 +1669,15 @@ final class AppStore {
         await dispatchChatAction(action, chatURI: chatURI)
     }
 
-    /// Approve a tool call result.
-    func approveToolCallResult(toolCallId: String, turnId: String) async {
+    /// Accept a finished tool call's result, or reject it so the agent does not
+    /// get to use it.
+    func confirmToolCallResult(toolCallId: String, turnId: String, approved: Bool) async {
         guard let chatURI = currentChatURI else { return }
         let action = StateAction.chatToolCallResultConfirmed(ChatToolCallResultConfirmedAction(
             turnId: turnId,
             toolCallId: toolCallId,
             type: .chatToolCallResultConfirmed,
-            approved: true
+            approved: approved
         ))
         await dispatchChatAction(action, chatURI: chatURI)
     }
@@ -1751,11 +1758,12 @@ final class AppStore {
             staleChatURIs.remove(snapshot.resource)
         case .terminal(let state):
             terminals[snapshot.resource] = state
+        case .changeset(let state):
+            changesets[snapshot.resource] = state
         case .automations(let state):
             automations = state
         default:
-            // changeset, resource watch, annotations: this app subscribes to
-            // none of them.
+            // resource watch, annotations: this app subscribes to neither.
             break
         }
     }
@@ -1764,6 +1772,7 @@ final class AppStore {
     private func knownKind(of uri: String) -> ChannelKind? {
         if chats[uri] != nil || subscribingChats.contains(uri) { return .chat }
         if terminals[uri] != nil || subscribingTerminals.contains(uri) { return .terminal }
+        if openChangesets.contains(uri) { return .changeset }
         if sessions[uri] != nil || syncingSessionURIs.contains(uri) { return .session }
         return nil
     }
@@ -1808,6 +1817,10 @@ final class AppStore {
         }
         if let state = terminals[channel] {
             terminals[channel] = terminalReducer(state: state, action: action)
+            return
+        }
+        if let state = changesets[channel] {
+            changesets[channel] = changesetReducer(state: state, action: action)
             return
         }
         if sessions[channel] != nil {
@@ -2329,6 +2342,48 @@ final class AppStore {
         } catch {
             print("[AHP] Terminal resize dispatch failed: \(error)")
         }
+    }
+}
+
+// MARK: - Changes
+
+extension AppStore {
+    /// The changesets of the open chat, then its session's.
+    var currentChangesets: [Changeset] {
+        ChangesetCatalogue.openable(chat: currentChat?.changesets, session: currentSession?.changesets)
+    }
+
+    /// Subscribe to a changeset while a view shows it; the state arrives in
+    /// ``changesets``. Pair with ``closeChangeset(uri:)``. Subscribing again
+    /// after a reconnect is harmless and picks up what was missed.
+    func openChangeset(uri: String) async throws {
+        openChangesets.insert(uri)
+        guard let snapshot = try await connection.subscribe(resource: uri) else { return }
+        // The view may have gone while we waited.
+        guard openChangesets.contains(uri) else {
+            try? await connection.unsubscribe(resource: uri)
+            return
+        }
+        applySnapshot(snapshot, as: .changeset)
+    }
+
+    func closeChangeset(uri: String) async {
+        openChangesets.remove(uri)
+        guard changesets.removeValue(forKey: uri) != nil else { return }
+        try? await connection.unsubscribe(resource: uri)
+    }
+
+    /// Read both versions of `file` and compare them. Throws if either cannot
+    /// be read: a missing version must never look like an empty file.
+    func diff(of file: EditedFile) async throws -> FileDiff {
+        var before: Data?
+        var after: Data?
+        if let uri = file.beforeContent { before = try await readFile(uri).data }
+        if let uri = file.afterContent { after = try await readFile(uri).data }
+        let change = file.change
+        return await Task.detached { [before, after] in
+            FileDiff.make(change: change, before: before, after: after)
+        }.value
     }
 }
 

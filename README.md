@@ -13,8 +13,8 @@ iPhone and iPad, iOS 26 and later.
 > own package since the protocol moved conversations onto chat channels
 > ([`docs/deferred-upstream.md`](docs/deferred-upstream.md)); this fork is ported
 > to that model. A full turn completes in the iOS 26.5 simulator against the
-> sibling Python host. Not yet exercised: tool approvals, questions from the
-> agent, terminals, reconnection, the gateway.
+> sibling Python host, tool approvals included. Not yet exercised: questions
+> from the agent, terminals, reconnection, the gateway.
 
 ## What it does
 
@@ -122,6 +122,17 @@ As inherited from upstream, plus the session settings:
   that expand (Settings → Tool Calls); a call waiting on you is always a card.
   A call's details show its input and output, with JSON indented and
   coloured (keys kept in the order the tool sent them)
+- Read an edit before you approve it: a call that proposes file edits
+  (`edits`; the Claude Code host sends them) lists each file with its line
+  counts, and a tap shows the diff. A finished edit's card, and any call's
+  details, open the same diff. Hosts send both whole versions of a file, not a
+  patch, and the app compares them; when a version can't be read any more, or
+  the host sent only the new one, it says so instead of guessing
+- **Changes** in the chat's **⋯** menu, where the host lists changesets: every
+  file the agent changed in the session, with its diff, kept up to date while
+  open. Changesets that need a turn or repository filled in (`{turnId}`, …)
+  are not offered, nor are a changeset's operations or review marks
+- Accept or reject a finished tool call's result, where a host asks
 - A workflow run's progress, above its reply: a header with the workflow's
   name and status, each phase with its steps (label, model, status, "Waiting
   for you" when a step awaits input) and the run's token total. A step that

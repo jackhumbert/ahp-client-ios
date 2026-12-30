@@ -12,7 +12,7 @@ import Foundation
 /// The app knows what it subscribed to; it decodes the raw state as that.
 /// See `docs/deferred-upstream.md` §5.
 enum ChannelKind {
-    case session, chat, terminal
+    case session, chat, terminal, changeset
 }
 
 extension Snapshot {
@@ -29,6 +29,7 @@ extension Snapshot {
             case .session: copy.state = .session(try decoder.decode(SessionState.self, from: data))
             case .chat: copy.state = .chat(try decoder.decode(ChatState.self, from: data))
             case .terminal: copy.state = .terminal(try decoder.decode(TerminalState.self, from: data))
+            case .changeset: copy.state = .changeset(try decoder.decode(ChangesetState.self, from: data))
             }
             return copy
         } catch {
